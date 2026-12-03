@@ -147,6 +147,13 @@ class ChatEngine(
     private val roleCard: (suspend (String) -> com.dshwatch.domain.roleplay.RoleCard?)? = null,
     /** 长期记忆文档（空实现即可，默认不读不写） */
     private val memoryReader: (suspend (String) -> String)? = null,
+    /**
+     * 用户放的注入正文（工作空间 `plugins/inject.md`）。
+     *
+     * 用 lambda 而不是直接持有 WorkspaceStore：ChatEngine 在单测里被大量构造，
+     * 而单测不需要为了一段可选的注入去准备一个工作空间目录。
+     */
+    private val injectReader: (suspend () -> String)? = null,
     private val json: Json,
     /**
      * 图片 / 视频生成通道。
@@ -377,7 +384,7 @@ class ChatEngine(
         val thinking = StringBuilder()
         var finish = ""
         try {
-            backends.of(provider.type).streamChat(request).collect { ev ->
+            backends.of(provider).streamChat(request).collect { ev ->
                 when (ev) {
                     is ChatEvent.Text -> sb.append(ev.delta)
                     is ChatEvent.Reasoning -> thinking.append(ev.delta)
@@ -439,7 +446,7 @@ class ChatEngine(
         var retryFinish = ""
         var retryThinking = 0
         try {
-            backends.of(provider.type).streamChat(widened).collect { ev ->
+            backends.of(widened.provider).streamChat(widened).collect { ev ->
                 when (ev) {
                     is ChatEvent.Text -> retryText.append(ev.delta)
                     is ChatEvent.Reasoning -> retryThinking += ev.delta.length
@@ -1461,7 +1468,16 @@ class ChatEngine(
         } else {
             buildSystemPrompt(provider, settings, conv.workDir)
         }
-        val pluginCtx = PromptContext(settings = settings, workDir = conv.workDir)
+        /*
+         * 注入正文每轮重读一次。
+         *
+         * 不缓存：用户改完文件就希望下一句生效，而这是 20 来 KB 的本地读取。
+         * 读失败当没有 —— 一段可选的强化内容不该让整轮对话发不出去。
+         */
+        val injectText = injectReader
+            ?.let { read -> runCatching { read.invoke() }.getOrDefault("") }
+            .orEmpty()
+        val pluginCtx = PromptContext(settings = settings, workDir = conv.workDir, inject = injectText)
         val pluginPrompt = if (isRoleplay) {
             ""
         } else {
@@ -2183,7 +2199,7 @@ class ChatEngine(
         }
 
         try {
-            backends.of(request.provider.type).streamChat(request).collect { event ->
+            backends.of(request.provider).streamChat(request).collect { event ->
                 when (event) {
                     is ChatEvent.Text -> {
                         textBuf.append(event.delta)

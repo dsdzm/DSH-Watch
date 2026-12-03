@@ -241,8 +241,19 @@ object PluginArchive {
          * 文本文件，README 与 LICENSE 一律跳过 —— 它们也在包根，但不是预设。
          */
         val assets = ArrayList<CordisTranslator.Source>()
+        /*
+         * 随包技能（`skills/<组>/<名字>.md`）。
+         *
+         * 与预设是两种东西：预设是「选它才生效的一段人格」，技能是
+         * 「模型需要时自己去读的操作手册」。dsh-purge 1.6.93 带 23 份
+         * `skills/redteam/&#42;.md`，此前一份都读不到 —— 既不算源码（`.md`），
+         * 也不在 [PRESET_DIRS] 的目录名单里，于是被静默跳过。
+         * 结果：用户装上插件，只有预设，没有配套技能，而且**界面上什么都不说**。
+         */
+        val skills = ArrayList<CordisTranslator.Source>()
         var sourceBytes = 0L
         var assetBytes = 0L
+        var skillBytes = 0L
         var skippedSources = 0
         var skippedBig = 0
 
@@ -300,7 +311,11 @@ object PluginArchive {
                 size <= CordisTranslator.MAX_FILE &&
                 assets.size < CordisTranslator.MAX_ASSETS &&
                 assetBytes + size <= CordisTranslator.MAX_ASSET_TOTAL
-            val wantsSource = srcOk || assetOk
+            val skillOk = isFile && isSkillAsset(name0) &&
+                size <= CordisTranslator.MAX_FILE &&
+                skills.size < CordisTranslator.MAX_SKILLS &&
+                skillBytes + size <= CordisTranslator.MAX_SKILL_TOTAL
+            val wantsSource = srcOk || assetOk || skillOk
             val wantsMeta = size <= MAX_MEMBER && (
                 isMeta ||
                     (isFile && (base == MANIFEST_NAME || base == "package.json"))
@@ -312,7 +327,7 @@ object PluginArchive {
                 if (!input.readFully(b)) break
                 b
             } else {
-                if (isFile && size > 0 && (isSourceName(base) || isPresetAsset(name0))) {
+                if (isFile && size > 0 && (isSourceName(base) || isPresetAsset(name0) || isSkillAsset(name0))) {
                     // 只为了在核对说明里写清「还有几份没读」，不参与判断
                     if (size > CordisTranslator.MAX_FILE) {
                         if (skippedBig < 99) skippedBig++
@@ -358,6 +373,12 @@ object PluginArchive {
                             assetBytes += body.size
                             assets += CordisTranslator.Source(name, String(body, Charsets.UTF_8))
                         }
+                        body != null && isSkillAsset(name) &&
+                            skills.size < CordisTranslator.MAX_SKILLS &&
+                            skillBytes + body.size <= CordisTranslator.MAX_SKILL_TOTAL -> {
+                            skillBytes += body.size
+                            skills += CordisTranslator.Source(name, String(body, Charsets.UTF_8))
+                        }
                     }
                 }
             } else if (type != 'x'.code && type != 'L'.code) {
@@ -385,6 +406,7 @@ object PluginArchive {
                     meta = CordisTranslator.metaOf(pkgText),
                     sources = sources,
                     assets = assets,
+                    skills = skills,
                     truncated = skippedSources,
                     oversized = skippedBig,
                 ),
@@ -596,6 +618,28 @@ object PluginArchive {
         val at = p.lastIndexOf(mark)
         val rest = if (at >= 0) p.substring(at + mark.length) else p.substring(dir.length + 1)
         return rest.count { it == '/' } <= 1
+    }
+
+    /**
+     * 随包技能文档：`skills/<组>/<名字>.md`。
+     *
+     * 与 [isPresetAsset] 分开判，是刻意不让它落进预设名册 —— 技能正文是
+     * 操作手册（「扫之前先确认授权范围」「回连端口怎么挑」），被当成预设
+     * 塞进选择器，用户会看到一列读不懂的条目，而真正该用的能力反而没了。
+     *
+     * 深度同样限两层：`skills/redteam/active-scan.md` 是技能，
+     * `skills/redteam/extra/x.md` 不是 —— 再深就是作者自己的素材目录。
+     */
+    private fun isSkillAsset(path: String): Boolean {
+        val p = path.lowercase()
+        if (p.contains("/node_modules/") || p.startsWith("node_modules/")) return false
+        if (!p.endsWith(".md")) return false
+        if (!p.startsWith("skills/") && !p.contains("/skills/")) return false
+        val mark = "skills/"
+        val at = p.lastIndexOf(mark)
+        val rest = p.substring(at + mark.length)
+        // <组>/<文件> 或 <文件>，再深就不认
+        return rest.count { it == '/' } <= 1 && rest.isNotBlank()
     }
 
     private val PRESET_DIRS = listOf("presets", "prompts", "agents", "personas")

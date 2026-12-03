@@ -318,6 +318,19 @@ interface AppStrings {
     val typeOpenAiHint: String
     val typeDsh: String
     val typeDshHint: String
+    val wireApi: String
+    val wireChat: String
+    val wireResponses: String
+    val wireChatHint: String
+    val wireResponsesHint: String
+    val uaTitle: String
+    val uaDefault: String
+    val uaDsh: String
+    val uaCustom: String
+    val uaDefaultHint: String
+    val uaDshHint: String
+    val uaCustomHint: String
+    val uaCustomLabel: String
     val baseUrl: String
     val baseUrlHint: String
     val apiKey: String
@@ -889,6 +902,7 @@ object Zh : AppStrings {
         "dsh-plugin-save-token" -> "TOON 编码"
         "dsh-whale" -> "极简回复"
         "dsh-fengshen" -> "首轮路由"
+        "dsh-inject" -> "自定义提示片段"
         else -> id
     }
 
@@ -901,6 +915,9 @@ object Zh : AppStrings {
             "回复不复述、不预告、不总结，省输出 token"
         "dsh-fengshen" ->
             "首轮判断是修 bug 还是建功能，只给读写执行 4 个工具（云端编译等下一轮才出现）"
+        "dsh-inject" ->
+            "把工作空间 plugins/inject.md 的全文追加到系统提示末尾（每轮读取，改完下一句生效）。" +
+                "App 不自带任何文案；文件不存在时这个开关什么都不做"
         else -> ""
     }
 
@@ -924,6 +941,19 @@ object Zh : AppStrings {
     override val typeOpenAiHint = "OpenAI 兼容，直接用自己的 API Key"
     override val typeDsh = "DSH 服务器"
     override val typeDshHint = "连接电脑上运行的 DeepSeek Harness"
+    override val wireApi = "接口协议"
+    override val wireChat = "Chat Completions"
+    override val wireResponses = "Responses"
+    override val wireChatHint = "通用格式：DeepSeek、中转站、Ollama 都走这条"
+    override val wireResponsesHint = "OpenAI 新接口：Codex 系模型、内置工具与推理摘要走这条"
+    override val uaTitle = "客户端标识"
+    override val uaDefault = "默认"
+    override val uaDsh = "DSH"
+    override val uaCustom = "自定义"
+    override val uaDefaultHint = "沿用请求库自带标识（okhttp），官方端点无需修改"
+    override val uaDshHint = "声明为 DSH 客户端；部分站点按标识放行编程客户端"
+    override val uaCustomHint = "填站点认可的标识，如 claude-cli/1.0.0"
+    override val uaCustomLabel = "User-Agent"
     override val baseUrl = "接口地址"
     override val baseUrlHint = "如 https://api.deepseek.com/v1"
     override val apiKey = "API Key"
@@ -1561,6 +1591,7 @@ object En : AppStrings {
         "dsh-plugin-save-token" -> "TOON encoding"
         "dsh-whale" -> "Terse replies"
         "dsh-fengshen" -> "First-turn routing"
+        "dsh-inject" -> "Custom prompt fragment"
         else -> id
     }
 
@@ -1573,6 +1604,9 @@ object En : AppStrings {
             "No restating, no preamble, no summary — saves output tokens"
         "dsh-fengshen" ->
             "First turn decides bug-fix vs build, exposes only 4 file/exec tools (cloud tools return next turn)"
+        "dsh-inject" ->
+            "Appends the full text of workspace plugins/inject.md to the system prompt (re-read every turn). " +
+                "No built-in wording; with no such file the switch does nothing"
         else -> ""
     }
 
@@ -1596,6 +1630,19 @@ object En : AppStrings {
     override val typeOpenAiHint = "OpenAI compatible, bring your own key"
     override val typeDsh = "DSH server"
     override val typeDshHint = "Connect to DeepSeek Harness on your computer"
+    override val wireApi = "Wire API"
+    override val wireChat = "Chat Completions"
+    override val wireResponses = "Responses"
+    override val wireChatHint = "Universal: DeepSeek, proxies and Ollama all speak it"
+    override val wireResponsesHint = "OpenAI's newer API: Codex models, built-in tools, reasoning summaries"
+    override val uaTitle = "Client identity"
+    override val uaDefault = "Default"
+    override val uaDsh = "DSH"
+    override val uaCustom = "Custom"
+    override val uaDefaultHint = "Use the HTTP library's own identity (okhttp); official endpoints need no change"
+    override val uaDshHint = "Declare this as a DSH client; some gateways only allow coding clients"
+    override val uaCustomHint = "A string your gateway accepts, e.g. claude-cli/1.0.0"
+    override val uaCustomLabel = "User-Agent"
     override val baseUrl = "Base URL"
     override val baseUrlHint = "e.g. https://api.deepseek.com/v1"
     override val apiKey = "API Key"

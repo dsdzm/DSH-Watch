@@ -92,6 +92,16 @@ data class PromptContext(
     val settings: AppSettings,
     /** 本会话工作目录（相对工作空间根） */
     val workDir: String,
+    /**
+     * 用户自己放的注入正文（工作空间 `plugins/inject.md`），没有就是空串。
+     *
+     * 这一条通道是给「整份注入文件」用的：桌面端 DSH 把 prompt-inject.md
+     * 当系统提示的一段每步重贴，而声明式插件的 `prompt.append` 只有 4000 字，
+     * 装不下那种二十几 KB 的正文。文件在用户自己的空间里，可见、可改、可删。
+     *
+     * 由引擎读好传进来（插件层不碰文件系统），所以这里的类型是 String 而不是路径。
+     */
+    val inject: String = "",
 )
 
 data class TurnContext(

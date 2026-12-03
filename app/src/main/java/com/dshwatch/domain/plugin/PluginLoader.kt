@@ -48,7 +48,18 @@ object PluginLoader {
          * 认错一段日志当提示词是完全可能的。界面要先把这段说明摆出来，
          * 让用户扫一眼再决定。
          */
-        data class Ok(val manifest: PluginManifest, val note: String? = null) : Parsed()
+        data class Ok(
+            val manifest: PluginManifest,
+            val note: String? = null,
+            /**
+             * 随包技能的**正文**，等导入流程落盘。
+             *
+             * 清单里只有索引（见 [PluginManifest.skills]）—— 正文一百多 KB，
+             * 放进设置里那份 JSON 会又慢又容易截断。所以解析阶段把它带出来，
+             * 由 [PluginImportDialog] 写进工作空间后再把索引填回去。
+             */
+            val skills: List<BundledSkill.Draft> = emptyList(),
+        ) : Parsed()
         data class Err(val message: String) : Parsed()
     }
 

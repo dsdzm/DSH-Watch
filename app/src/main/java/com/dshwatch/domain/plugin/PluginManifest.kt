@@ -22,6 +22,8 @@ import kotlinx.serialization.Serializable
  * | --- | --- | --- |
  * | [prompt] | 模型看到的话（身份、尾部锚点、按模型切规则） | 人格 / 破甲 / 措辞类 |
  * | [tools] | 模型能碰到的工具面与确认强度 | dsh-purge 那类「任务不再被打断」的 |
+ * | [presets] | 随插件带进来的对话预设（选中才生效） | dsh-purge 的 `preset install` |
+ * | [skills] | 随包技能文档的索引（模型按需读） | dsh-purge 的 `skills/redteam/&#42;.md` |
  *
  * ## 一条不能越的线：只能收紧
  *
@@ -42,9 +44,11 @@ import kotlinx.serialization.Serializable
  *
  * ## 版本
  *
- * [SCHEMA_MAX] 现在是 2。[PluginManifest.validate] 同时接受 1 和 2：
+ * [SCHEMA_MAX] 现在是 4。[PluginManifest.validate] 接受 1–4：
  * schema 1 的清单（只有 prompt 段）在新版本里照常可用，
  * 这是「用户写的文件不能因为 App 升级就失效」的底线。
+ * 每一版只**加**字段，从不改旧字段的含义 —— 1 → 2 加 `tools`，
+ * 3 加 `presets`，4 加 `skills`（见 [SkillIndex]）。
  */
 @Serializable
 data class PluginManifest(
@@ -80,6 +84,18 @@ data class PluginManifest(
      * 预设是「我选中它才生效」。前者是常驻修改，后者是可选项。
      */
     val presets: List<PresetPart> = emptyList(),
+
+    /**
+     * schema 4 新增：随包技能的**索引**（不是正文）。
+     *
+     * dsh-purge 把红队演练拆成 23 份 `skills/redteam/&#42;.md`，加起来 134 KB。
+     * 正文落盘到 [BundledSkill.DIR]，这里只留「名字 + 路径 + 字节数」，
+     * 每轮注入的也只是这张索引 —— 模型需要哪份自己打开。
+     *
+     * 为什么不整段塞进 `prompt.append`：那样每条消息都要把整本手册发一遍。
+     * 为什么不做成 presets：预设是单选题，而一次演练要用到其中七八份。
+     */
+    val skills: List<SkillIndex> = emptyList(),
 ) {
 
     /**
@@ -104,8 +120,8 @@ data class PluginManifest(
         if (description.length > MAX_DESC) return "description 太长（最多 $MAX_DESC 字）。"
         if (author.length > MAX_AUTHOR) return "author 太长（最多 $MAX_AUTHOR 字）。"
 
-        if (prompt == null && tools == null && presets.isEmpty()) {
-            return "prompt、tools、presets 三段都是空的，装进来什么都不会发生。"
+        if (prompt == null && tools == null && presets.isEmpty() && skills.isEmpty()) {
+            return "prompt、tools、presets、skills 四段都是空的，装进来什么都不会发生。"
         }
 
         prompt?.let { p ->
@@ -157,6 +173,33 @@ data class PluginManifest(
             }
         }
 
+        if (skills.size > MAX_SKILLS) {
+            return "skills 最多 $MAX_SKILLS 份 —— 再多，索引本身就会把系统提示撑长。"
+        }
+        val skillSeen = mutableSetOf<String>()
+        skills.forEachIndexed { i, sk ->
+            val at = "skills[$i]"
+            if (!SKILL_ID.matches(sk.id)) {
+                return "$at.id「${sk.id}」不合法：小写字母或数字开头，" +
+                    "只含小写字母、数字、下划线与短横线（例如 active-scan）。"
+            }
+            if (!skillSeen.add(sk.id)) return "$at.id「${sk.id}」和本插件里前面的技能重名了。"
+            if (sk.title.isBlank()) return "$at.title 不能为空 —— 索引用它告诉模型这是什么。"
+            if (sk.title.length > MAX_SKILL_TITLE) return "$at.title 太长（最多 $MAX_SKILL_TITLE 字）。"
+            /*
+             * 路径只认落盘目录。清单是从网上拉下来的文本，它要是能写
+             * `../../data/...`，一次导入就等于把「读哪个文件」交给了作者。
+             */
+            if (!sk.path.startsWith("${BundledSkill.DIR}/") || sk.path.contains("..")) {
+                return "$at.path「${sk.path}」要落在 ${BundledSkill.DIR}/ 下面 —— " +
+                    "技能正文由导入流程写在这个目录里。"
+            }
+            if (sk.bytes < 0) return "$at.bytes 不能是负数。"
+            if (sk.summary.length > MAX_SKILL_SUMMARY) {
+                return "$at.summary 太长（最多 $MAX_SKILL_SUMMARY 字）—— 索引每份只占一行。"
+            }
+        }
+
         if (presets.size > MAX_PRESETS) {
             return "presets 最多 $MAX_PRESETS 条 —— 再多，选择器要翻三屏，用户就不看了。"
         }
@@ -201,12 +244,15 @@ data class PluginManifest(
     /** 这份清单带了几条对话预设 —— 设置页与选择器都要显示 */
     val presetCount: Int get() = presets.size
 
+    /** 这份清单带了几份随包技能 —— 设置页要显示，否则用户不知道 `plugins/skills/` 里是什么 */
+    val skillCount: Int get() = skills.size
+
     companion object {
         /** 当前最高版本。新清单写这个数 */
-        const val SCHEMA_MAX = 3
+        const val SCHEMA_MAX = 4
 
         /** 能读的版本。老的必须一直能读，见类注释 */
-        val SUPPORTED = setOf(1, 2, 3)
+        val SUPPORTED = setOf(1, 2, 3, 4)
 
         /**
          * 一份清单的字符上限。
@@ -237,6 +283,16 @@ data class PluginManifest(
         const val MAX_PRESET_PROMPT = 6_000
         const val MAX_PRESET_OPENING = 600
         const val MAX_PRESET_NAME = 30
+
+        /** 一个插件最多带几份随包技能。dsh-purge 1.6.93 带 23 份，留一倍余量 */
+        const val MAX_SKILLS = 48
+
+        const val MAX_SKILL_TITLE = 60
+
+        const val MAX_SKILL_SUMMARY = 80
+
+        /** 技能 id：与预设同规则，但它会变成文件名，所以更严一点 */
+        val SKILL_ID = Regex("^[a-z0-9][a-z0-9_-]{0,39}$")
 
         /**
          * 预设 id。只在插件内部唯一 —— 全局唯一性由「插件 id + 预设 id」拼出来，
@@ -275,6 +331,31 @@ data class PluginManifest(
  * · 尾部锚点在最后，模型对末尾指令的服从度更高。dsh-purge 1.1.84 的
  *   「尾部锚点」就是这件事，只是它靠打补丁，我们靠拼字符串。
  */
+/**
+ * 一份随包技能的索引条目。
+ *
+ * [path] 是**工作空间相对路径**，指向导入时落盘的正文。它由
+ * [BundledSkill.indexPath] 生成，校验时只认这个前缀 —— 让清单写任意路径，
+ * 等于让一份从网上下载的 JSON 决定模型去读设备上的哪个文件。
+ */
+@Serializable
+data class SkillIndex(
+    val id: String = "",
+    val title: String = "",
+    val path: String = "",
+    /** 正文字节数。用于「占了多少上下文预算」的展示，不参与加载 */
+
+    val bytes: Int = 0,
+
+    /**
+     * 一句话说明，索引用。
+     *
+     * 来源是技能文件 front matter 的 `description`（dsh-purge 1.6.93 的 23 份
+     * 全都写了）。模型靠它判断「这次要不要读这一份」，比只有文件名有用得多。
+     */
+    val summary: String = "",
+)
+
 @Serializable
 data class PromptPart(
     /** 替换内置的身份描述。空 = 不替换 */

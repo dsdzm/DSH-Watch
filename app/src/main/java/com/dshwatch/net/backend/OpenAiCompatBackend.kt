@@ -164,7 +164,7 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         // 复用 rawGet：它内部已经切到 Dispatchers.IO。
         // 这里原来是裸的 call.execute()，而「供应商」页是从 Main dispatcher 调它的，
         // 真机上的表现就是「拉取失败: NetworkOnMainThreadException」。
-        val (code, body) = rawGet(endpointOf(provider.normalizedBaseUrl(), "models"), apiKey, provider.accountAuth)
+        val (code, body) = rawGet(endpointOf(provider.normalizedBaseUrl(), "models"), apiKey, provider.accountAuth, ClientUa.of(provider))
         if (code !in 200..299) throw DshError.Http(code, body)
         val list = runCatching { json.decodeFromString(OaiModelList.serializer(), body) }
             .getOrElse { throw DshError.Parse("模型列表无法解析：${body.take(160)}") }
@@ -229,7 +229,7 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
 
         // 2) GET /models
         steps += runStep(STEP_MODELS) {
-            val (code, body) = rawGet(endpointOf(base, "models"), apiKey, provider.accountAuth)
+            val (code, body) = rawGet(endpointOf(base, "models"), apiKey, provider.accountAuth, ClientUa.of(provider))
             if (code !in 200..299) throw DshError.Http(code, body)
             val list = runCatching { json.decodeFromString(OaiModelList.serializer(), body) }
                 .getOrElse { throw DshError.Parse("返回的不是模型列表：${body.take(160)}") }
@@ -262,6 +262,7 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
                 body = payload,
                 accept = "application/json",
                 accountAuth = provider.accountAuth,
+                ua = ClientUa.of(provider),
             )
             if (code !in 200..299) throw DshError.Http(code, body)
             val chunk = runCatching { json.decodeFromString(OaiChunk.serializer(), body) }
@@ -334,11 +335,15 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         url: String,
         apiKey: String,
         accountAuth: Boolean = false,
+        ua: String? = null,
     ): Pair<Int, String> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url(url)
-                .apply { authHeader(apiKey, accountAuth) }
+                .apply {
+                    authHeader(apiKey, accountAuth)
+                    if (ua != null) header("User-Agent", ua)
+                }
                 .header("Accept", "application/json")
                 .get()
                 .build()
@@ -353,10 +358,14 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         body: String,
         accept: String,
         accountAuth: Boolean = false,
+        ua: String? = null,
     ): Pair<Int, String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
-            .apply { authHeader(apiKey, accountAuth) }
+            .apply {
+                authHeader(apiKey, accountAuth)
+                if (ua != null) header("User-Agent", ua)
+            }
             .header("Accept", accept)
             .post(body.toRequestBody(Http.JSON_MEDIA))
             .build()
@@ -465,7 +474,10 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         )
         return Request.Builder()
             .url(endpoint)
-            .apply { authHeader(r.apiKey, r.accountAuth) }
+            .apply {
+                authHeader(r.apiKey, r.accountAuth)
+                ClientUa.of(r.provider)?.let { header("User-Agent", it) }
+            }
             .header("Accept", if (r.stream) "text/event-stream" else "application/json")
             .post(payload.toRequestBody(Http.JSON_MEDIA))
             .build()

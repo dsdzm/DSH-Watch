@@ -11,6 +11,41 @@ enum class ProviderType {
     DSH_SERVER,
 }
 
+/**
+ * [ProviderType.OPENAI_COMPAT] 下具体走哪一个端点。
+ *
+ * 这两者不是两家供应商，而是同一份 Key 背后的两个接口：
+ * 鉴权、模型列表、计价完全一致，区别只在请求体形状与流式事件名。
+ *
+ *  - [CHAT]：`POST /chat/completions`。覆盖面最广 —— DeepSeek、各类中转、
+ *    Ollama、vLLM 都只有这一个；
+ *  - [RESPONSES]：`POST /responses`。OpenAI 的新接口，Codex 系模型、
+ *    服务端内置工具（web_search / file_search / code_interpreter）、
+ *    服务端会话与推理摘要只在这里提供。
+ *
+ * 默认 [CHAT]：老配置反序列化时没有这个字段，必须落回覆盖面最广的那个，
+ * 否则升级后所有存量供应商会突然对着不存在的端点发请求。
+ */
+@Serializable
+enum class WireApi { CHAT, RESPONSES }
+
+/**
+ * 请求头里的 `User-Agent` 用哪一个。
+ *
+ * 起因是不少中转站按 UA 做准入：`okhttp/4.x` 会被当成脚本直接 429 或 403，
+ * 而声明成编程客户端就放行。这是**供应商级**设置而不是全局：
+ * 同一个 App 可能一边连官方（无所谓）、一边连挑 UA 的中转站。
+ *
+ * 默认 [DEFAULT]：不额外设置，沿用 OkHttp 自带值。老配置没有这个字段时必须落在这里，
+ * 否则升级后所有存量供应商的 UA 会突然变掉，出问题时很难联想到是这次升级。
+ */
+@Serializable
+enum class UserAgentMode {
+    DEFAULT,
+    DSH,
+    CUSTOM,
+}
+
 @Serializable
 enum class ReasoningEffort(val wire: String?, val label: String) {
     DEFAULT(null, "跟随模型"),
@@ -108,8 +143,25 @@ data class Provider(
      * 账号赠金只能花在官方端点上，填个中转站地址是发不出去的。
      */
     val accountAuth: Boolean = false,
+
+    /**
+     * 直连模式走哪条协议，见 [WireApi]。
+     *
+     * 只对 [ProviderType.OPENAI_COMPAT] 有意义；DSH_SERVER 有自己的协议，
+     * 读这个字段的地方都必须先判类型。
+     */
+    val wireApi: WireApi = WireApi.CHAT,
+
+    /** 请求头里的客户端标识，见 [UserAgentMode] */
+    val uaMode: UserAgentMode = UserAgentMode.DEFAULT,
+    /** [UserAgentMode.CUSTOM] 时原样发出去的字符串 */
+    val userAgent: String = "",
 ) {
     val isDshServer: Boolean get() = type == ProviderType.DSH_SERVER
+
+    /** 是否走 OpenAI Responses 协议 */
+    val usesResponses: Boolean
+        get() = type == ProviderType.OPENAI_COMPAT && wireApi == WireApi.RESPONSES
 
     /** 是否由 DeepSeek 账号提供凭据 */
     val usesDeepSeekAccount: Boolean get() = accountAuth

@@ -46,6 +46,7 @@ import com.dshwatch.domain.bili.BiliImages
 import com.dshwatch.domain.bili.BiliMode
 import com.dshwatch.domain.bili.BiliModes
 import com.dshwatch.domain.bili.BiliTones
+import com.dshwatch.domain.plugin.BundledSkill
 import com.dshwatch.domain.plugin.PluginLoader
 import com.dshwatch.domain.plugin.PluginManifest
 import com.dshwatch.domain.plugin.PluginRegistry
@@ -1332,6 +1333,14 @@ private fun RuntimeGroup(
  * 用户粘完一份清单，最想知道的是「它动了什么」。只说「已导入」等于
  * 让他自己去翻，而清单原文可能有一屏那么长。
  */
+/**
+ * 「这个插件到底动了什么」。
+ *
+ * 这一行是导入后唯一会主动读到的字，所以必须**把看不见的那部分也说出来**：
+ * dsh-purge 那种包转译后 `prompt` 是空的、真正的正文在 `presets` 里，
+ * 如果只写「已导入」，用户会以为装上就生效了，然后去别处找原因 ——
+ * 实测过的第一反应就是「装了没反应」。
+ */
 private fun impactOf(m: PluginManifest): String {
     val t = m.tools
     val parts = buildList {
@@ -1340,9 +1349,24 @@ private fun impactOf(m: PluginManifest): String {
             if (t.only.isNotEmpty()) add("只保留 ${t.only.size} 个工具")
             if (t.confirm.isNotEmpty()) add("${t.confirm.size} 个改为每次确认")
         }
+        val promptChars = m.prompt.let { (it?.identity?.length ?: 0) + (it?.append?.length ?: 0) }
+        if (promptChars > 0) add("系统提示 +$promptChars 字")
+        if (m.presets.isNotEmpty()) add("带 ${m.presets.size} 条预设")
+        if (m.skills.isNotEmpty()) add("带 ${m.skills.size} 份技能")
     }
-    if (parts.isEmpty()) return if (m.prompt != null) "（提示词插件）" else ""
-    return "：" + parts.joinToString("、")
+    if (parts.isEmpty()) return ""
+    val tail = "：" + parts.joinToString("、")
+    /*
+     * 只带预设的插件是「装了但还没生效」的典型。
+     *
+     * 预设是单选题：不选中一条，系统提示一个字都不会变。这一句必须跟着
+     * 导入提示一起给，否则用户会以为开关打开就够了。
+     */
+    return if (m.prompt == null && m.presets.isNotEmpty()) {
+        "$tail —— 开关只是让它出现在预设列表里，还要在「供应商 → 提示词 → 预设」里选一条才生效"
+    } else {
+        tail
+    }
 }
 
 /**
@@ -1476,6 +1500,15 @@ private fun PluginsGroup(
                 update { cur -> cur.copy(importedPlugins = cur.importedPlugins.filterNot { it.id == m.id }) }
                 // 开关状态也要一起清：留着 id 在 enabledPlugins 里，导入同 id 的新版本会「自动开着」
                 update { cur -> cur.copy(enabledPlugins = cur.enabledPlugins - m.id) }
+                /*
+                 * 技能正文在磁盘上，删清单不会删文件。
+                 *
+                 * 不清的话，用户在 `plugins/skills/<id>/` 里留下一堆读不到也删不掉的
+                 * 旧手册；下次装同一个 id 的新版本，索引里没有的旧文件还在目录里躺着。
+                 */
+                if (m.skills.isNotEmpty()) {
+                    scope.launch { BundledSkill.uninstall(container.workspaceStore, m.id) }
+                }
                 notice = "已移除「${m.name}」"
                 if (settings.importedPlugins.size <= 1) removing = false
             },

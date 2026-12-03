@@ -203,33 +203,65 @@ object CloudTargets {
 internal object CloudErrors {
 
     /** 请求发生在哪类端点上。同一个 404 在不同端点上原因完全不同 */
-    enum class Scope { REPO, CONTENTS, WORKFLOW, RUN }
+    enum class Scope { REPO, CONTENTS, WORKFLOW, RUN, WORKFLOW_FILE }
+
+    /**
+     * 令牌的 workflow 写权限。
+     *
+     * 三态是必要的：`x-oauth-scopes` 这个响应头**只有经典令牌才有**，
+     * 细粒度令牌与 GitHub App 令牌根本不返回它。把"没这个头"当成"没权限"，
+     * 会让用细粒度令牌的人被指向一个错误的修复动作。
+     */
+    enum class WorkflowScope { GRANTED, MISSING, UNKNOWN }
 
     private val json = Json { isLenient = true }
 
-    fun explain(code: Int, body: String, scope: Scope): String = when (code) {
+    /**
+     * 从响应头 `x-oauth-scopes` 读出 workflow 权限。
+     *
+     * 经典令牌的值形如 `repo, workflow`。**空值按"不知道"处理**：细粒度令牌
+     * 有的网络路径下会回一个空头，把它当成"一个 scope 都没勾"会得出错误结论 ——
+     * 而经典的、真没勾 workflow 的令牌，头里至少还有 `repo`，照样能判出来。
+     */
+    fun parseScopes(header: String?): WorkflowScope {
+        if (header.isNullOrBlank()) return WorkflowScope.UNKNOWN
+        val scopes = header.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+        return if (scopes.any { it.equals("workflow", ignoreCase = true) }) {
+            WorkflowScope.GRANTED
+        } else {
+            WorkflowScope.MISSING
+        }
+    }
+
+    fun explain(
+        code: Int,
+        body: String,
+        scope: Scope,
+        workflowScope: WorkflowScope = WorkflowScope.UNKNOWN,
+    ): String = when (code) {
         401 -> "令牌无效或已过期，请到设置里重新填写 GitHub 令牌。"
         403 -> "令牌权限不足，或触发了速率限制。触发/取消运行需要 Actions 权限，" +
             "安装模板需要 Contents 写权限。"
-        404 -> explain404(body, scope)
+        404 -> explain404(body, scope, workflowScope)
         409 -> "状态冲突（该运行可能已经结束）。"
         422 -> "请求被拒绝（通常是分支名不存在，或 workflow 的 inputs 与模板不匹配）。"
         else -> "GitHub 返回 HTTP $code。"
     }
 
     /**
-     * 404 的三种成因，只有一种能靠响应体区分：
+     * 404 的成因，只有一种能靠响应体区分：
      *
      * | 成因 | 响应体 |
      * | --- | --- |
      * | 分支不存在 | `{"message":"Branch master not found"}` —— 会点名分支 |
      * | 仓库名对不上 / 令牌看不到该仓库 | `{"message":"Not Found"}` |
      * | Actions 端点的 workflow 参数写法不对 | `{"message":"Not Found"}` —— 与上一条**完全同形** |
+     * | 令牌缺 workflow 权限却要写 `.github/workflows/` | `{"message":"Not Found"}` —— 同样同形 |
      *
-     * 后两条无法从响应体区分，所以由调用方先探仓库、再探 workflow（见 `GitHubApi.probeRepo`），
-     * 到这里时 [scope] 已经能锁定是哪一个。
+     * 后三条无法从响应体区分，所以由调用方先探仓库、再探 workflow（见 `GitHubApi.probeRepo`），
+     * 到这里时 [scope] 已经能锁定是哪一个；workflow 文件那条再用 [workflowScope] 细分。
      */
-    private fun explain404(body: String, scope: Scope): String {
+    private fun explain404(body: String, scope: Scope, workflowScope: WorkflowScope): String {
         val message = messageOf(body)
         if (message.contains("Branch", ignoreCase = true) &&
             message.contains("not found", ignoreCase = true)
@@ -245,6 +277,29 @@ internal object CloudErrors {
                     "如果是刚提交上去的，等十几秒再试 —— GitHub 需要一点时间索引新 workflow。"
             Scope.RUN ->
                 "找不到这次运行。run id 可能不对，或该运行的记录已被清理。"
+            Scope.WORKFLOW_FILE -> explainWorkflowFileDenied(workflowScope)
+        }
+    }
+
+    /**
+     * 写 `.github/workflows/` 被拒。
+     *
+     * 这一条单独拎出来，是因为它的症状极具误导性：仓库能读、能推普通文件、
+     * 「测试连接」显示可写，唯独这一个目录写不进 —— 而 GitHub 返回的是 **404**，
+     * 不是 403。按仓库名或分支去查，永远查不出来。
+     */
+    private fun explainWorkflowFileDenied(workflowScope: WorkflowScope): String {
+        val head = "写不进 .github/workflows/。这是权限问题，不是仓库名、分支或路径的问题 —— " +
+            "GitHub 对缺少 workflow 权限的写入故意返回 404（返回 403 等于泄露了该文件的存在）。"
+        val fix = "经典令牌：在 repo 之外单独勾上 workflow（补勾后令牌值不变，立刻生效）；" +
+            "细粒度令牌：Repository permissions → Workflows 设为 Read and write，" +
+            "并确认 Repository access 里包含这个仓库。"
+        return when (workflowScope) {
+            WorkflowScope.MISSING -> "$head\n本次响应头已确认：令牌的 scope 里没有 workflow。$fix"
+            WorkflowScope.GRANTED -> "$head\n本次响应头显示令牌已有 workflow scope，" +
+                "那就再确认这个分支没有被保护规则挡住、且该文件不在 .gitattributes 的导出忽略里。"
+            WorkflowScope.UNKNOWN -> "$head\n细粒度令牌与 App 令牌不回 scope 头，没法从这里判断，" +
+                "去令牌设置页确认 Workflows 权限。$fix"
         }
     }
 

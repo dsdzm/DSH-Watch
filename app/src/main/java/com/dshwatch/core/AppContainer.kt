@@ -10,6 +10,7 @@ import com.dshwatch.data.store.ConversationStore
 import com.dshwatch.data.workspace.WorkspaceStore
 import com.dshwatch.data.usage.UsageRepository
 import com.dshwatch.domain.ChatEngine
+import com.dshwatch.domain.plugin.BundledSkill
 import com.dshwatch.domain.DeviceProfile
 import com.dshwatch.domain.DeviceProfiler
 import com.dshwatch.domain.DeviceTier
@@ -315,6 +316,10 @@ class AppContainer(private val app: Context) {
         promptChannel = promptChannel,
         roleCard = { id -> roleCardStore.load(id) },
         memoryReader = { id -> memoryStore.render(id) },
+        // 用户自己放的注入正文；文件不存在时读回 null，按空串处理
+        injectReader = {
+            workspaceStore.read(BundledSkill.INJECT_FILE, maxChars = BundledSkill.INJECT_MAX).orEmpty()
+        },
         json = json,
         mediaApi = mediaApi,
         mediaRoot = { mediaRoot },

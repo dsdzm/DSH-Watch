@@ -37,6 +37,8 @@ import com.dshwatch.domain.model.AppSettings
 import com.dshwatch.domain.model.Provider
 import com.dshwatch.domain.model.ProviderType
 import com.dshwatch.domain.model.ReasoningEffort
+import com.dshwatch.domain.model.UserAgentMode
+import com.dshwatch.domain.model.WireApi
 import com.dshwatch.ui.components.Chip
 import com.dshwatch.ui.components.ConfirmDialog
 import com.dshwatch.ui.components.cornerSafe
@@ -151,7 +153,7 @@ fun ProviderEditScreen(
             result = null
             resultIsError = false
             val outcome = runCatching {
-                val backend = container.backends.of(draft.type)
+                val backend = container.backends.of(draft)
                 backend.testConnection(
                     provider = draft.copy(baseUrl = draft.baseUrl.trim()),
                     // 内置项的输入框是空的（也本来就不显示），这里要按 id 取内置 Key，
@@ -183,7 +185,7 @@ fun ProviderEditScreen(
             result = null
             resultIsError = false
             runCatching {
-                container.backends.of(draft.type).listModels(
+                container.backends.of(draft).listModels(
                     provider = draft.copy(baseUrl = draft.baseUrl.trim()),
                     apiKey = if (draft.accountAuth) {
                         container.keyStore.getDeepSeekToken().orEmpty()
@@ -324,6 +326,86 @@ fun ProviderEditScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline,
                         )
+                        if (draft.type == ProviderType.OPENAI_COMPAT) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = s.wireApi,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            // 协议只有两个值，且同一份 Key 通用：给分段控件，不给下拉
+                            SegmentedRow(
+                                options = listOf(s.wireChat, s.wireResponses),
+                                selectedIndex = if (draft.wireApi == WireApi.RESPONSES) 1 else 0,
+                                onSelect = { index ->
+                                    draft = draft.copy(
+                                        wireApi = if (index == 0) WireApi.CHAT else WireApi.RESPONSES,
+                                    )
+                                },
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (draft.wireApi == WireApi.RESPONSES) {
+                                    s.wireResponsesHint
+                                } else {
+                                    s.wireChatHint
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+
+                            /*
+                             * 客户端标识。
+                             *
+                             * 某些中转站按 UA 做准入：`okhttp/4.x` 会被当成脚本 429，
+                             * 声明成编程客户端就放行。放在供应商级 —— 同一个 App
+                             * 常常一边连官方、一边连挑 UA 的中转站。
+                             */
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = s.uaTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            SegmentedRow(
+                                options = listOf(s.uaDefault, s.uaDsh, s.uaCustom),
+                                selectedIndex = when (draft.uaMode) {
+                                    UserAgentMode.DEFAULT -> 0
+                                    UserAgentMode.DSH -> 1
+                                    UserAgentMode.CUSTOM -> 2
+                                },
+                                onSelect = { index ->
+                                    draft = draft.copy(
+                                        uaMode = when (index) {
+                                            1 -> UserAgentMode.DSH
+                                            2 -> UserAgentMode.CUSTOM
+                                            else -> UserAgentMode.DEFAULT
+                                        },
+                                    )
+                                },
+                            )
+                            if (draft.uaMode == UserAgentMode.CUSTOM) {
+                                Spacer(Modifier.height(4.dp))
+                                TextRow(
+                                    label = s.uaCustomLabel,
+                                    value = draft.userAgent,
+                                    placeholder = "claude-cli/1.0.0",
+                                    onValueChange = { draft = draft.copy(userAgent = it) },
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = when (draft.uaMode) {
+                                    UserAgentMode.DSH -> s.uaDshHint
+                                    UserAgentMode.CUSTOM -> s.uaCustomHint
+                                    else -> s.uaDefaultHint
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))

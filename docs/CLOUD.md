@@ -139,6 +139,7 @@ App 现在会明确告诉你这句话，而不是留下一个空白的 `artifact
 | `Could not find or load main class`（gradle 相关） | 同上 | 同上 |
 | `401 / 403` | Token 无效或没有 Actions 权限 | 重新生成 PAT，勾 `repo` + `workflow` |
 | `404 地址不对` | 仓库字段写成了 URL | 只写 `owner/repo` |
+| 装模板报 `404 Not Found`，但「测试连接」显示仓库可访问、令牌可写 | 令牌缺 `workflow` 权限。GitHub 对 `.github/workflows/` 的写入在缺权限时回 **404 而不是 403**（回 403 等于承认该文件存在） | 经典 PAT 在 `repo` 之外补勾 `workflow`；细粒度 PAT 把 Repository permissions → **Workflows** 设为 Read and write，并确认 Repository access 包含该仓库。补权限后令牌值不变，不用重新粘贴 |
 | 一直"排队中" | Actions 队列忙，或仓库的 Actions 被禁用 | 去仓库 Settings → Actions 确认已启用 |
 
 ---

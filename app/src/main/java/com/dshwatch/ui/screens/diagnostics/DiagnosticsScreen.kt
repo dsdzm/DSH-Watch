@@ -105,7 +105,7 @@ fun DiagnosticsScreen(
             copied = false
             steps = emptyList()
             steps = runCatching {
-                container.backends.of(p.type).diagnose(p, apiKey, serverToken)
+                container.backends.of(p).diagnose(p, apiKey, serverToken)
             }.getOrElse {
                 listOf(DiagStep("执行异常", false, DshError.from(it).describeForUser()))
             }

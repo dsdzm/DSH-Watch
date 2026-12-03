@@ -13,6 +13,37 @@ APK 从 8 MB 推到 200 MB，还得逐个补 sqlite、sandbox、ripgrep 的移�
 |---|---|---|
 | `prompt` | 模型看到的话（身份、尾部锚点、按模型切规则） | 人格 / 破甲 / 措辞类 |
 | `tools` | 模型能碰到的工具面与确认强度 | dsh-purge 那类「任务不再被打断」的 |
+| `presets` | 随插件带进来的对话预设 | dsh-purge 的 `preset install` |
+| `skills` | 随包技能（操作手册），模型按需读 | dsh-purge 的 `skills/redteam/*.md` |
+
+### 随包技能（schema 4）
+
+从 npm 包装进来时，包里的 `skills/<组>/<名字>.md` 会**落盘**到
+`plugins/skills/<插件 id>/`，清单里只存索引（名字 + 路径 + 一句话说明）：
+
+```json
+"skills": [
+  { "id": "active-scan", "title": "主动扫描",
+    "path": "plugins/skills/dsh-plugin-purge/active-scan.md",
+    "bytes": 1742,
+    "summary": "主动端口与服务扫描（nmap/masscan），严格遵守授权范围" }
+]
+```
+
+每轮只把这张索引注入系统提示（二十来行），模型需要哪份自己用读文件工具打开。
+
+**为什么不塞进 `prompt.append`**：dsh-purge 1.6.93 带 23 份、134 KB，
+每条消息都发一遍等于把整本手册贴在上下文里。
+**为什么不做成预设**：预设是单选题，而一次演练要用到其中七八份。
+
+两条硬约束：
+
+- `path` 必须落在 `plugins/skills/` 下面，含 `..` 直接拒收 ——
+  一份从网上下载的 JSON 不能决定模型去读设备上的哪个文件。
+- 索引指向的文件必须真的写成功；写失败的那一份不进索引
+  （否则模型读到「文件不存在」，然后自己编）。
+
+删除插件时整个 `plugins/skills/<插件 id>/` 目录一起清掉。
 
 ## 放在哪
 
@@ -144,6 +175,7 @@ dsh-purge 那类项目会顺带放宽终端命令、文件操作的确认，减�
 | 尾部锚点（1.1.84） | `prompt.append` | 支持 |
 | 按模型切规则集 | `prompt.when.model` | 支持 |
 | 减少打断（不反复确认） | —— | 有意不做，见上一节 |
+| 随包技能 `skills/**/*.md` | `skills` 索引 + 落盘 `plugins/skills/` | 支持 |
 | 隐藏无关工具、收窄工具面 | `tools.hide` / `tools.only` | 支持 |
 | 关键步骤强制确认 | `tools.confirm` | 支持 |
 | AGENTS.md / CLAUDE.md 管理 | 写进工作空间，用 `read_file` 读 | 不适用 |

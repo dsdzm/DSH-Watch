@@ -163,6 +163,11 @@ class PluginRegistry(
             TokenSaverPlugin,
             WhalePlugin,
             FengshenPlugin,
+            /*
+             * 自定义片段放最后：`promptSuffix` 是按这个顺序拼接的，
+             * 用户自己的内容应当离用户这句话最近。
+             */
+            InjectFilePlugin,
         )
 
         fun from(settings: AppSettings): PluginRegistry =

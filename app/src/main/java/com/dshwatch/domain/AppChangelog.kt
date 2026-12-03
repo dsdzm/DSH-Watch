@@ -592,6 +592,42 @@ object AppChangelog {
      */
     val betaEntries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.24.2-beta.29",
+            date = "2026-12-02",
+            highlights = listOf(
+                "新增客户端标识选项：供应商可按需声明为 DSH 客户端或自定义 User-Agent，适配只放行编程客户端的站点",
+                "客户端标识作用于聊天、模型列表与连接测试，自定义内容按可见字符清洗并限制长度",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.28",
+            date = "2026-12-02",
+            highlights = listOf(
+                "新增 Responses API 支持：供应商可切换 Chat Completions 与 Responses，覆盖函数工具、图片输入、思维链摘要与用量统计",
+                "新增推理模型适配：o 系与 gpt-5 系自动省去温度参数，服务端拒绝不支持的字段时自动降级重试",
+                "优化供应商自检：测试连接与诊断按所选协议走对应端点，404 直接指出地址缺少 /responses",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.27",
+            date = "2026-12-02",
+            highlights = listOf(
+                "修复安装云端 workflow 模板时报 404 却不说明原因：改为区分仓库不可见、分支缺失与令牌缺少 workflow 权限，测试连接直接标出权限状态",
+                "修复联网搜索静默回落到网页抓取：官方接口超时或失败时给出具体原因，长关键词按接口上限截断",
+                "修复网页抓取把推广位当作结果：整批链接与关键词无一重合时判为无结果，避免把无关页面当作答案",
+                "优化联网搜索结果：附带站点、发布时间与正文摘要，便于判断相关度",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.26",
+            date = "2026-11-29",
+            highlights = listOf(
+                "新增随包技能：导入插件时把包内 skills 目录的文档落盘到工作空间，系统提示只放索引，模型按需读取",
+                "新增自定义提示片段：工作空间 plugins/inject.md 有内容时追加到系统提示末尾，默认关闭",
+                "优化导入提示：标出系统提示字数、预设与技能份数，只有预设时提醒还需选中一条",
+            ),
+        ),
+        ChangelogEntry(
             version = "1.24.2-beta.19",
             date = "2026-11-27",
             highlights = listOf(

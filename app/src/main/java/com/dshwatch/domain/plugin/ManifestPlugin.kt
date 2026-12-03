@@ -53,7 +53,21 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
                 if (t.confirm.isNotEmpty()) impacts += "${t.confirm.size} 个改为每次确认"
             }
             if (manifest.presets.isNotEmpty()) {
-                impacts += "带 ${manifest.presets.size} 条对话预设"
+                // 「带几条」不够 —— 预设不选中就一个字都不发，这句要说出来
+                impacts += if (manifest.prompt == null) {
+                    "带 ${manifest.presets.size} 条预设（选中一条才生效）"
+                } else {
+                    "带 ${manifest.presets.size} 条对话预设"
+                }
+            }
+            /*
+             * 技能要写出来，而且要点明「不在提示词里」。
+             *
+             * 它改的是模型能不能查到操作手册，不是模型看到了什么 ——
+             * 只写「带 23 份技能」，用户会以为打开开关就自动学会了。
+             */
+            if (manifest.skills.isNotEmpty()) {
+                impacts += "带 ${manifest.skills.size} 份技能（按需读取）"
             }
             if (impacts.isEmpty()) return base.takeIf { it.isNotEmpty() }
             val tail = impacts.joinToString("、")
@@ -67,9 +81,21 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
         return fill(manifest.prompt?.identity, ctx).takeIf { it.isNotBlank() }
     }
 
+    /**
+     * 尾部锚点：清单里的 `prompt.append` + 随包技能的索引。
+     *
+     * 顺序是刻意的 —— 技能索引在**后面**。索引自己是可选的（模型读不读都行），
+     * 而 `prompt.append` 是这个人设的规则，压在最后会被几十行路径顶远。
+     */
     override fun contribute(ctx: PromptContext): String {
         if (!applies(ctx.settings)) return ""
-        return fill(manifest.prompt?.append, ctx)
+        val body = fill(manifest.prompt?.append, ctx)
+        val index = BundledSkill.indexBlock(manifest.skills)
+        return when {
+            index.isEmpty() -> body
+            body.isEmpty() -> index
+            else -> body + "\n\n" + index
+        }
     }
 
     // ---------------- 工具面 ----------------

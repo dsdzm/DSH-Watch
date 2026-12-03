@@ -17,6 +17,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Headers
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
@@ -110,14 +111,23 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         val branch = obj?.get("default_branch")?.jsonPrimitive?.contentOrNull.orEmpty()
         val canPush = obj?.get("permissions")?.jsonObject
             ?.get("push")?.jsonPrimitive?.booleanOrNull
+        // 能推普通文件 ≠ 能写 .github/workflows/ —— 后者要单独的 workflow 权限。
+        // 经典令牌会在响应头里交代自己有哪些 scope，这里顺手读出来，
+        // 让「测试连接」在安装模板之前就能报警，而不是等写入时撞一个 404。
+        val workflowScope = CloudErrors.parseScopes(resp.headers?.get("x-oauth-scopes"))
         val permText = when (canPush) {
             true -> "可写"
             false -> "只读（安装 workflow 模板需要写权限）"
             null -> "未知"
         }
+        val scopeText = if (canPush == true && workflowScope == CloudErrors.WorkflowScope.MISSING) {
+            " · 没勾 workflow（安装模板会 404）"
+        } else {
+            ""
+        }
         ProbeResult(
             ok = true,
-            message = "仓库 $fullName 可访问 · 默认分支 ${branch.ifBlank { "?" }} · 令牌权限 $permText",
+            message = "仓库 $fullName 可访问 · 默认分支 ${branch.ifBlank { "?" }} · 令牌权限 $permText$scopeText",
             normalized = fullName,
         )
     }
@@ -376,11 +386,18 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             branch?.let { put("branch", it) }
             existingSha?.let { put("sha", it) }
         }
+        // 写 workflow 文件用的是另一个权限门：缺 workflow 时 GitHub 回 404 而不是 403，
+        // 所以这里必须把端点类型带下去，否则 404 会被解释成"仓库名写错了"。
+        val scope = if (path.startsWith(".github/workflows/")) {
+            CloudErrors.Scope.WORKFLOW_FILE
+        } else {
+            CloudErrors.Scope.CONTENTS
+        }
         val resp = call(
             request("PUT", "/repos/$slug/contents/$path")
                 .header("Content-Type", "application/json")
                 .put(payload.toString().toRequestBody(JSON_MEDIA)),
-            scope = CloudErrors.Scope.CONTENTS,
+            scope = scope,
         )
         resp.code in 200..299
     }
@@ -389,7 +406,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     // 底层
     // ------------------------------------------------------------------
 
-    private data class Resp(val code: Int, val body: String)
+    private data class Resp(val code: Int, val body: String, val headers: Headers? = null)
 
     private fun request(method: String, path: String): Request.Builder {
         val token = tokenProvider().orEmpty()
@@ -409,8 +426,10 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     ): Resp {
         Http.client.newCall(builder.build()).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful && !allowFailure) throw httpError(resp.code, body, scope)
-            return Resp(resp.code, body)
+            if (!resp.isSuccessful && !allowFailure) {
+                throw httpError(resp.code, body, scope, resp.headers)
+            }
+            return Resp(resp.code, body, resp.headers)
         }
     }
 
@@ -418,10 +437,20 @@ class GitHubApi(private val tokenProvider: () -> String?) {
      * 把 HTTP 错误包成异常。文案全部来自 [CloudErrors] ——
      * 上一版在这里把**所有** 404 都解释成"workflow 文件名不对或模板没提交"，
      * 用户的实际故障（仓库字段填成了 URL）被这条提示带偏，重装了几次模板都没用。
+     *
+     * [headers] 带下来只为读 `x-oauth-scopes`：同样是 404，缺 workflow 权限和分支不存在
+     * 的修法完全不同，而响应体里一个字都不提。
      */
-    private fun httpError(code: Int, raw: String, scope: CloudErrors.Scope): GitHubException {
+    private fun httpError(
+        code: Int,
+        raw: String,
+        scope: CloudErrors.Scope,
+        headers: Headers? = null,
+    ): GitHubException {
         val detail = raw.take(300)
-        return GitHubException(code, "${CloudErrors.explain(code, raw, scope)}\n原始响应：$detail")
+        val workflowScope = CloudErrors.parseScopes(headers?.get("x-oauth-scopes"))
+        val text = CloudErrors.explain(code, raw, scope, workflowScope)
+        return GitHubException(code, "$text\n原始响应：$detail")
     }
 
     companion object {

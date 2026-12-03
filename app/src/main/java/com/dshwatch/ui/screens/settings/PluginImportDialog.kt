@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dshwatch.data.workspace.WorkspaceStore
 import com.dshwatch.domain.files.UriStreams
+import com.dshwatch.domain.plugin.BundledSkill
 import com.dshwatch.domain.plugin.PluginArchive
 import com.dshwatch.domain.plugin.PluginImporter
 import com.dshwatch.domain.plugin.PluginLoader
@@ -105,6 +106,30 @@ fun PluginImportDialog(
 
     val clip = remember { readClip(context) }
 
+    /**
+     * 交出一份清单：先把随包技能落盘，再把索引填回清单。
+     *
+     * 顺序不能反。索引里写的是 `plugins/skills/<id>/<slug>.md`，文件没写成功
+     * 就先存清单，模型照着索引去读会得到「文件不存在」—— 然后自己编内容，
+     * 而用户完全看不出这一步出了错。
+     *
+     * 写失败不阻断导入：少几份技能插件照样能用，少一个插件才是真的失败。
+     */
+    fun commit(m: PluginManifest, skills: List<BundledSkill.Draft>) {
+        if (skills.isEmpty()) {
+            onImported(m)
+            onDismiss()
+            return
+        }
+        scope.launch {
+            val index = withContext(Dispatchers.IO) {
+                BundledSkill.install(workspace, m.id, skills)
+            }
+            onImported(m.copy(skills = index))
+            onDismiss()
+        }
+    }
+
     /** 统一处理一次解析结果：成功就交出去并关窗，失败就地显示 */
     fun accept(result: PluginLoader.Parsed) {
         when (result) {
@@ -113,8 +138,7 @@ fun PluginImportDialog(
                 draft = result
                 error = null
             } else {
-                onImported(result.manifest)
-                onDismiss()
+                commit(result.manifest, result.skills)
             }
         }
     }
@@ -182,8 +206,7 @@ fun PluginImportDialog(
                 GlassDialogButton(label = "算了") { draft = null }
                 Spacer(Modifier.width(6.dp))
                 GlassDialogButton(label = "导入", primary = true) {
-                    onImported(pending.manifest)
-                    onDismiss()
+                    commit(pending.manifest, pending.skills)
                 }
             } else {
                 if (mode != Mode.MENU) {

@@ -59,6 +59,15 @@ object CordisTranslator {
     const val MAX_ASSETS = 64
 
     /**
+     * 随包技能的名额与总量。
+     *
+     * dsh-purge 1.6.93 带 23 份、134 KB。64 份 / 2 MB 是「一个正经技能库」的量级，
+     * 再多就成文档站了 —— 而它们每份都要在工作空间里落一个文件。
+     */
+    const val MAX_SKILLS = PluginManifest.MAX_SKILLS
+    const val MAX_SKILL_TOTAL = 2L * 1024 * 1024
+
+    /**
      * 所有源码的累计上限。
      *
      * 抽字面量要整段进内存，这里是一条总闸。16 MB 是「把 node_modules 排掉之后
@@ -111,6 +120,8 @@ object CordisTranslator {
         val meta: Meta,
         val sources: List<Source>,
         val assets: List<Source> = emptyList(),
+        /** 随包技能正文（`skills/&#42;&#42;/&#42;.md`）。与预设分开装，见 [BundledSkill] */
+        val skills: List<Source> = emptyList(),
         val truncated: Int = 0,
         val oversized: Int = 0,
     )
@@ -194,7 +205,22 @@ object CordisTranslator {
                 ?: weak.firstOrNull { it.first.text !in usedByPreset }
         }
 
-        if (main == null && presets.isEmpty()) {
+        /*
+         * 随包技能也算「这个包装进来了东西」。
+         *
+         * 只有技能、没有提示词也没有预设的包是可能的（一份纯手册），
+         * 分出来的判定要比以前宽一格 —— 否则用户会看到「转不出来」，
+         * 而包里那 23 份手册明明是有用的。
+         */
+        val skillDrafts = BundledSkill.drafts(bundle.skills)
+
+        /*
+         * `hasDeclared` 时即便有技能也要报错：这个包的主能力是那几条预设，
+         * 预设没解出来 = 装了不会改变任何行为。让它「导入成功」比报错更糟 ——
+         * 用户会以为插件生效了，然后在模型身上找原因。
+         */
+        val declaredButEmpty = hasDeclared && presets.isEmpty()
+        if (declaredButEmpty || (main == null && presets.isEmpty() && skillDrafts.isEmpty())) {
             val why = if (hasDeclared) {
                 "包里有一份 `presets/` 声明，但没从中解出正文 —— 可能用了这里没覆盖的 YAML 写法。" +
                     "把这份包发给我，补一条解析规则就行。"
@@ -226,6 +252,15 @@ object CordisTranslator {
             version = meta.version,
             prompt = prompt,
             presets = if (presets.isEmpty()) emptyList() else presets,
+            skills = skillDrafts.take(PluginManifest.MAX_SKILLS).map {
+                SkillIndex(
+                    id = it.slug,
+                    title = it.title,
+                    path = BundledSkill.indexPath(id, it.slug),
+                    bytes = it.body.toByteArray().size,
+                    summary = it.summary,
+                )
+            },
         )
 
         manifest.validate()?.let { why ->
@@ -235,6 +270,7 @@ object CordisTranslator {
         return PluginLoader.Parsed.Ok(
             manifest,
             note(manifest, bundle, main, presets, scored.size, hasDeclared),
+            skills = skillDrafts,
         )
     }
 
@@ -283,6 +319,19 @@ object CordisTranslator {
                 lines += "· 预设取自包内 `presets/` 的声明文件，正文是其中的 " +
                     "`config.prefix`；源码这次没有参与猜词（里面的长段中文多半是内部规则说明）。"
             }
+        }
+        /*
+         * 技能要单独说一句，而且要说清「它不在提示词里」。
+         *
+         * 用户看到包里有 23 份 .md，会以为导入后模型已经读过了。实际是
+         * 落盘 + 索引注入，模型按需再打开 —— 不说清，他会拿「模型怎么不知道
+         * 这条规则」来问，而规则就在 `plugins/skills/` 里躺着。
+         */
+        if (manifest.skills.isNotEmpty()) {
+            lines += "· 随包技能 ${manifest.skills.size} 份，共 " +
+                "${BundledSkill.totalBytes(manifest.skills) / 1024} KB：" +
+                "已落盘到 `${BundledSkill.DIR}/`，只把索引注入系统提示，模型需要时自己读。" +
+                "（实测包：${manifest.skills.take(3).joinToString("、") { it.title }}…）"
         }
         lines += "丢掉的部分：工具注册、配置读写、钩子 —— App 里没有 JS 运行时，" +
             "这些跑不了，转译只保留它会写进系统提示的那些话。"

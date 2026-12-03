@@ -219,4 +219,67 @@ class CloudTargetsTest {
         val text = CloudErrors.explain(500, "", CloudErrors.Scope.REPO)
         assertThat(text).contains("500")
     }
+
+    // ---------------- workflow 文件写入：404 是权限问题，不是路径问题 ----------------
+
+    @Test
+    fun `missing scopes header is unknown, not missing`() {
+        // 细粒度令牌与 App 令牌不回这个头。当成"没权限"会把用户引向错误的修复动作
+        assertThat(CloudErrors.parseScopes(null)).isEqualTo(CloudErrors.WorkflowScope.UNKNOWN)
+    }
+
+    @Test
+    fun `empty scopes header is not a verdict`() {
+        // 细粒度令牌在部分网络路径下会回一个空头；当成"没勾 workflow"会误导用户去改一个不存在的开关
+        assertThat(CloudErrors.parseScopes("")).isEqualTo(CloudErrors.WorkflowScope.UNKNOWN)
+        assertThat(CloudErrors.parseScopes("   ")).isEqualTo(CloudErrors.WorkflowScope.UNKNOWN)
+    }
+
+    @Test
+    fun `repo-only scopes mean workflow is absent`() {
+        assertThat(CloudErrors.parseScopes("repo, gist")).isEqualTo(CloudErrors.WorkflowScope.MISSING)
+        // 子串不能误判：`workflowx` 不是 workflow
+        assertThat(CloudErrors.parseScopes("repo, workflowx")).isEqualTo(CloudErrors.WorkflowScope.MISSING)
+    }
+
+    @Test
+    fun `workflow scope is recognised in any position and case`() {
+        assertThat(CloudErrors.parseScopes("workflow")).isEqualTo(CloudErrors.WorkflowScope.GRANTED)
+        assertThat(CloudErrors.parseScopes("repo, workflow, read:org"))
+            .isEqualTo(CloudErrors.WorkflowScope.GRANTED)
+        assertThat(CloudErrors.parseScopes("Workflow")).isEqualTo(CloudErrors.WorkflowScope.GRANTED)
+    }
+
+    @Test
+    fun `workflow file 404 blames permissions rather than the repo field`() {
+        val text = CloudErrors.explain(
+            404, genericNotFound, CloudErrors.Scope.WORKFLOW_FILE, CloudErrors.WorkflowScope.MISSING,
+        )
+        // 不能再说"仓库名写错了"—— 仓库名错了根本走不到写入这一步
+        assertThat(text).doesNotContain("owner/repo")
+        assertThat(text).contains(".github/workflows/")
+        assertThat(text).contains("404")
+        // 必须说清怎么补：两条通道的修法不一样
+        assertThat(text).contains("workflow")
+        assertThat(text).contains("Workflows")
+    }
+
+    @Test
+    fun `workflow file 404 without scope header still names the fix`() {
+        val text = CloudErrors.explain(
+            404, genericNotFound, CloudErrors.Scope.WORKFLOW_FILE, CloudErrors.WorkflowScope.UNKNOWN,
+        )
+        assertThat(text).contains("细粒度")
+        assertThat(text).contains("Read and write")
+    }
+
+    @Test
+    fun `workflow file 404 with scope present looks elsewhere`() {
+        val text = CloudErrors.explain(
+            404, genericNotFound, CloudErrors.Scope.WORKFLOW_FILE, CloudErrors.WorkflowScope.GRANTED,
+        )
+        // 权限已经齐了还 404，就不能再让用户去改令牌
+        assertThat(text).contains("分支")
+        assertThat(text).doesNotContain("补勾")
+    }
 }

@@ -106,6 +106,19 @@ object WebSearchTool : AgentTool {
             .build()
     }
 
+    /**
+     * 官方搜索单独一个 client，给 30 秒。
+     *
+     * 官方接口要现抓网页再重排，冷门语种（西里尔文、小语种长句）经常在 10 秒以上；
+     * 跟着 HTML 源用 12 秒，会在最需要它的时候先超时，然后悄悄退回 Bing ——
+     * 用户看到的是「搜出来一堆无关页」，而不是「官方超时了」。
+     */
+    private val officialClient by lazy {
+        Http.client.newBuilder()
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
         val query = args.strOf("query") ?: return ToolResult.fail("缺少 query 参数")
         val limit = (args.intOf("max_results") ?: 6).coerceIn(1, 10)
@@ -121,14 +134,24 @@ object WebSearchTool : AgentTool {
          *
          * 三个前提缺一不可：当前供应商是 DeepSeek、有它的 Key、用户没自带请求头
          * （带了 headers 说明他要的是「原样抓某个源」，不该被换掉）。
+         *
+         * 官方失败时**必须留下原因**：不然用户只看到首行的 (bing)，
+         * 无从判断是「这个版本没接官方」还是「接了但这台设备调不通」。
          */
+        var officialNote = ""
         if (custom.values.isEmpty()) {
-            val viaDeepSeek = runCatching { searchDeepSeek(query, limit, ctx) }.getOrNull()
-            if (viaDeepSeek != null) return viaDeepSeek
+            val attempt = runCatching { searchDeepSeek(query, limit, ctx) }.getOrElse { e ->
+                SearchAttempt(null, "官方搜索未使用：${e.javaClass.simpleName} ${e.message.orEmpty().take(60)}")
+            }
+            attempt.result?.let { return it }
+            officialNote = attempt.note
+        } else {
+            officialNote = "官方搜索未使用：调用带了自定义请求头，按原样抓取"
         }
 
         val failures = ArrayList<String>()
         var emptySource: String? = null
+        var unrelated: String? = null
 
         for (engine in engines) {
             val outcome = withContext(Dispatchers.IO) {
@@ -141,6 +164,14 @@ object WebSearchTool : AgentTool {
             val hits = runCatching { engine.parse(html, limit) }.getOrDefault(emptyList())
             if (hits.isEmpty()) {
                 emptySource = engine.label
+                continue
+            }
+            // 无结果时必应会把「热门站点」填进 li.b_algo（抖音、B 站、向日葵这类）。
+            // 它们结构合法、解析得出来，但和 query 一个字都不重合 ——
+            // 直接交给模型，等于把广告页当答案。
+            if (allUnrelated(query, hits)) {
+                unrelated = "${engine.label} 返回的 ${hits.size} 条与关键词没有词重合，" +
+                    "判定为该源无结果（通常是搜索量太低时的推荐位）"
                 continue
             }
             return ToolResult.ok(
@@ -156,20 +187,25 @@ object WebSearchTool : AgentTool {
                         if (h.snippet.isNotBlank()) append("   ").append(h.snippet).append('\n')
                     }
                     append("（如需完整内容，用 http_fetch 抓上面某个链接）")
+                    if (officialNote.isNotBlank()) append('（').append(officialNote).append('）')
                 }
             )
         }
 
         // 全都失败：把每个源的原因列出来，模型才能判断是「网络不通」还是「关键词没结果」
+        val officialLine = if (officialNote.isNotBlank()) officialNote + "。" else ""
         if (failures.isNotEmpty()) {
             return ToolResult.fail(
-                "搜索失败：所有搜索源都不可用（" + failures.joinToString("；") + "）。" +
+                officialLine +
+                    "搜索失败：所有搜索源都不可用（" + failures.joinToString("；") + "）。" +
                     "这台设备可能访问不了这些服务，请改用 http_fetch 直接抓已知网址，" +
                     "或基于已有知识回答并说明不确定性。"
             )
         }
         return ToolResult.ok(
-            "没有搜到「$query」的结果（${emptySource ?: "搜索源"} 返回了空页面，可能无结果或页面结构变了）。"
+            officialLine +
+                (unrelated?.let { "没有搜到「$query」的结果：$it。" }
+                    ?: "没有搜到「$query」的结果（${emptySource ?: "搜索源"} 返回了空页面，可能无结果或页面结构变了）。")
         )
     }
 
@@ -180,30 +216,45 @@ object WebSearchTool : AgentTool {
     // ------------------------------------------------------------------
 
     /**
+     * 一次官方搜索尝试的结果。
+     *
+     * [result] 为空时 [note] 说明「为什么没用上」，由调用方附在回落结果末尾 ——
+     * 静默回落是上一版最大的问题：用户只看到 (bing)，没法区分「这个版本没接官方」
+     * 和「接了、但这台设备调不通」。
+     */
+    private data class SearchAttempt(val result: ToolResult?, val note: String = "")
+
+    /**
      * 调 `POST /v1/tools/search`。
      *
-     * 返回 null 表示「这次不该走它」（不是 DeepSeek、没有 Key、没结果），
+     * 返回 [SearchAttempt.result] 为 null 表示「这次不该走它 / 走不通」，
      * 由调用方原样回落到 HTML 源 —— 搜索失败不该让整个工具报错，
      * 那会让模型以为「这台设备不能联网」。
      */
-    private suspend fun searchDeepSeek(query: String, limit: Int, ctx: ToolContext): ToolResult? =
+    private suspend fun searchDeepSeek(query: String, limit: Int, ctx: ToolContext): SearchAttempt =
         withContext(Dispatchers.IO) {
-            val provider = ctx.settings().activeProvider ?: return@withContext null
+            val provider = ctx.settings().activeProvider
+                ?: return@withContext SearchAttempt(null, "官方搜索未使用：没有选中的供应商")
             if (!com.dshwatch.domain.DeepSeekPricing.isDeepSeek(
                     provider.normalizedBaseUrl(),
                     provider.defaultModel,
                     provider.name,
                 )
             ) {
-                return@withContext null
+                return@withContext SearchAttempt(null, "官方搜索未使用：当前供应商不是 DeepSeek")
             }
             val key = ctx.apiKeyOf(provider.id)
-            if (key.isBlank()) return@withContext null
+            if (key.isBlank()) {
+                return@withContext SearchAttempt(null, "官方搜索未使用：这个供应商没有配置 Key")
+            }
 
             val base = provider.normalizedBaseUrl().trimEnd('/')
             val endpoint = if (base.endsWith("/v1")) "$base/tools/search" else "$base/v1/tools/search"
+            // 官方对 query 的硬上限是 128 个 Unicode 字符，超了整个请求 400。
+            // 长 query 往往后半段是修饰语，截断后再搜比直接退回抓页面更接近用户本意。
+            val asked = clipQuery(query)
             val body = buildJsonObject {
-                put("query", query)
+                put("query", asked)
                 put("count", limit)
                 // 打开正文会把整页塞进结果，token 立刻翻十倍；摘要已经够模型判断相关性
                 put("need_content", false)
@@ -215,45 +266,90 @@ object WebSearchTool : AgentTool {
                 .post(body.toString().toRequestBody(Http.JSON_MEDIA))
                 .build()
 
-            val text = client.newCall(request).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    // 402 余额、429 限流、401 换 Key —— 都不该打断对话，交给 HTML 源接手
-                    throw IOException("HTTP ${resp.code} ${raw.take(120)}")
+            val text = try {
+                officialClient.newCall(request).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        // 402 余额、429 限流、401 换 Key —— 都不该打断对话，交给 HTML 源接手
+                        return@withContext SearchAttempt(
+                            null,
+                            "官方搜索未使用：HTTP ${resp.code} ${officialHint(resp.code)}",
+                        )
+                    }
+                    raw
                 }
-                raw
+            } catch (e: IOException) {
+                return@withContext SearchAttempt(
+                    null,
+                    "官方搜索未使用：${e.javaClass.simpleName} ${e.message.orEmpty().take(40)}",
+                )
             }
+
             val root = runCatching {
                 com.dshwatch.core.Jsonx.lenient.parseToJsonElement(text).jsonObject
-            }.getOrNull() ?: return@withContext null
+            }.getOrNull() ?: return@withContext SearchAttempt(null, "官方搜索未使用：响应不是 JSON")
+
             val items = (root["results"] as? JsonArray).orEmpty()
                 .mapNotNull { it as? JsonObject }
-            if (items.isEmpty()) return@withContext null
+            if (items.isEmpty()) {
+                return@withContext SearchAttempt(null, "官方搜索未使用：官方返回 0 条结果")
+            }
 
-            ToolResult.ok(
-                buildString {
-                    append("搜索「").append(query).append("」的结果（DeepSeek 搜索）：\n")
-                    items.forEachIndexed { i, item ->
-                        val title = item.str("title").orEmpty()
-                        val url = item.str("url").orEmpty()
-                        if (url.isBlank()) return@forEachIndexed
-                        append(i + 1).append(". ").append(title).append('\n')
-                        append("   ").append(url).append('\n')
-                        val site = item.str("site_name").orEmpty()
-                        val date = item.str("date").orEmpty().take(10)
-                        val meta = listOf(site, date).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (meta.isNotBlank()) append("   ").append(meta).append('\n')
-                        // summary 是给模型读的长摘要；没有就退回 snippet
-                        val digest = item.str("summary")?.takeIf { it.isNotBlank() }
-                            ?: item.str("snippet").orEmpty()
-                        if (digest.isNotBlank()) {
-                            append("   ").append(digest.take(600)).append('\n')
-                        }
-                    }
-                    append("（如需完整内容，用 http_fetch 抓上面某个链接）")
-                }
-            )
+            val formatted = formatOfficial(asked, items)
+                ?: return@withContext SearchAttempt(null, "官方搜索未使用：结果里没有可用链接")
+
+            val clippedNote = if (asked != query) "（query 超过 128 字符，已截断后再搜）\n" else ""
+            SearchAttempt(ToolResult.ok(clippedNote + formatted))
         }
+
+    /**
+     * 截到官方允许的 128 个 **Unicode 字符**。
+     *
+     * 不能用 `take(128)`：Kotlin 的 String 是 UTF-16，emoji 占两个 char，
+     * 那样截会切在代理对中间，拼出一个非法字符。
+     */
+    internal fun clipQuery(q: String): String =
+        if (q.codePointCount(0, q.length) <= 128) q
+        else q.substring(0, q.offsetByCodePoints(0, 128))
+
+    /**
+     * 把官方结果排成给模型读的文本。抽成纯函数是为了能离线测 ——
+     * 字段名（summary / site_name / date）写错一个，表现是「搜索有结果但摘要全空」，
+     * 不报错、只是安静地变差。
+     */
+    internal fun formatOfficial(query: String, items: List<JsonObject>): String? {
+        val sb = StringBuilder()
+        sb.append("搜索「").append(query).append("」的结果（DeepSeek 搜索）：\n")
+        var n = 0
+        items.forEach { item ->
+            val url = item.str("url").orEmpty()
+            if (url.isBlank()) return@forEach
+            n++
+            sb.append(n).append(". ").append(item.str("title").orEmpty()).append('\n')
+            sb.append("   ").append(url).append('\n')
+            val site = item.str("site_name").orEmpty()
+            val date = item.str("date").orEmpty().take(10)
+            val meta = listOf(site, date).filter { it.isNotBlank() }.joinToString(" · ")
+            if (meta.isNotBlank()) sb.append("   ").append(meta).append('\n')
+            // summary 是给模型读的长摘要；没有就退回 snippet
+            val digest = item.str("summary")?.takeIf { it.isNotBlank() }
+                ?: item.str("snippet").orEmpty()
+            if (digest.isNotBlank()) sb.append("   ").append(digest.take(600)).append('\n')
+        }
+        if (n == 0) return null
+        sb.append("（如需完整内容，用 http_fetch 抓上面某个链接）")
+        return sb.toString()
+    }
+
+    /** 官方接口的状态码翻译。只取用户能据此行动的那几个 */
+    private fun officialHint(code: Int): String = when (code) {
+        401 -> "Key 无效"
+        402 -> "余额不足"
+        429 -> "限流"
+        400 -> "参数被拒（query 限 1~128 字符）"
+        in 500..599 -> "服务端错误"
+        else -> ""
+    }
 
     private fun fetch(engine: Engine, query: String, headers: Map<String, String>): String {
         val builder = Request.Builder()
@@ -318,6 +414,34 @@ object WebSearchTool : AgentTool {
             out += Hit(title, url, snippet)
         }
         return out
+    }
+
+    // ------------------------------------------------------------------
+    // 兜底页识别
+    // ------------------------------------------------------------------
+
+    private val WORD_SPLIT = Regex("[^\\p{L}\\p{N}]+")
+
+    /**
+     * 这批结果与 query 是否**一个词都不重合**。
+     *
+     * 用来识别"无结果时回填的推荐位"：必应遇到冷门/西里尔文 query 时，
+     * 会把抖音、B 站、向日葵这类站点的推广块塞进 `li.b_algo`，结构与自然结果
+     * 完全一样，解析器照单全收。它们和 query 没有任何词重合 ——
+     * 交给模型就是拿广告页当答案，还会顺着编下去。
+     *
+     * 判定刻意保守：只要有一条结果对上一个词就放过。宁可留下一条弱相关，
+     * 也不误杀「英文 query + 中文结果」这种正常情况。
+     */
+    internal fun allUnrelated(query: String, hits: List<Hit>): Boolean {
+        val words = WORD_SPLIT.split(query.lowercase())
+            .filter { it.length >= 2 }
+            .distinct()
+        if (words.isEmpty()) return false
+        return hits.none { hit ->
+            val hay = (hit.title + " " + hit.snippet).lowercase()
+            words.any { hay.contains(it) }
+        }
     }
 
     // ------------------------------------------------------------------
