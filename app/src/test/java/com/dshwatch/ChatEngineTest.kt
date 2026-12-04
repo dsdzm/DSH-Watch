@@ -1961,4 +1961,58 @@ class ChatEngineTest {
         assertThat((err as DshError).describeForUser()).contains("思考")
     }
 
+    /**
+     * 聊天主链路的同一种病：思考型模型把额度吃完，`content` 为空、流却正常结束。
+     *
+     * 以前会直接 DONE 落一条空消息，界面上是一个空气泡，通知栏还报「跑完」。
+     * 现在要自动加大额度重试一次，并明确要求「只给结果」。
+     */
+    @Test
+    fun `空正文会加大额度重试`() = runTest {
+        val backend = ScriptedBackend(
+            listOf(
+                listOf(
+                    ChatEvent.Reasoning("我先想想她这句话是什么意思……"),
+                    ChatEvent.Finish("length"),
+                    ChatEvent.Completed,
+                ),
+                listOf(ChatEvent.Text("在的，刚在发呆"), ChatEvent.Completed),
+            )
+        )
+        val (engine, _) = buildEngine(this, settingsWithProvider(), backend)
+
+        engine.send("在吗")
+        advanceUntilIdle()
+
+        assertThat(backend.requests).hasSize(2)
+        assertThat(backend.requests[1].maxTokens)
+            .isGreaterThan(backend.requests[0].maxTokens)
+        assertThat(backend.requests[1].systemPrompt).contains("只给结果")
+
+        val assistant = engine.messages.value.last()
+        assertThat(assistant.content).isEqualTo("在的，刚在发呆")
+        assertThat(assistant.status).isEqualTo(MessageStatus.DONE)
+    }
+
+    /** 重试后还是空：标成 ERROR 并说清原因，不能留一个永远读不出内容的空气泡 */
+    @Test
+    fun `两次都空时标成错误而不是留一个空气泡`() = runTest {
+        val backend = ScriptedBackend(
+            listOf(
+                listOf(ChatEvent.Reasoning("想"), ChatEvent.Finish("length"), ChatEvent.Completed),
+                listOf(ChatEvent.Reasoning("再想"), ChatEvent.Finish("length"), ChatEvent.Completed),
+            )
+        )
+        val (engine, _) = buildEngine(this, settingsWithProvider(), backend)
+
+        engine.send("在吗")
+        advanceUntilIdle()
+
+        val assistant = engine.messages.value.last()
+        assertThat(assistant.status).isEqualTo(MessageStatus.ERROR)
+        assertThat(assistant.content).isEmpty()
+        assertThat(assistant.error).contains("思考")
+        assertThat(engine.banner.value?.text).contains("没有给出正文")
+    }
+
 }

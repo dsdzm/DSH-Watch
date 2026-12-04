@@ -563,9 +563,26 @@ private fun ApprovalButton(
         }
         return
     }
-    val color = when {
+    /*
+     * 底色与字色必须**成对**取，不能共用同一个变量。
+     *
+     * 以前两者都是 `color`：非玻璃主题下 `glassSurface` 会把 tint 直接铺成
+     * 一块不透明底，于是蓝底叠蓝字、红底叠红字 —— 字整个消失，屏幕上只剩
+     * 两块纯色色块。用户报的「确认弹窗没有文字，只有纯按钮」就是这个：
+     * 按钮都在，唯独按钮里的字和背景是一个颜色。
+     *
+     * 实心底配 onPrimary / onError，与 `GlassDialogButton` 的写法一致
+     * （那边一直是 `solid = primary` + `onPrimary`，所以它没出问题）。
+     */
+    val fill = when {
         danger -> MaterialTheme.colorScheme.error
         primary -> MaterialTheme.colorScheme.primary
+        else -> androidx.compose.ui.graphics.Color.Unspecified
+    }
+    val filled = primary || danger
+    val contentColor = when {
+        danger -> MaterialTheme.colorScheme.onError
+        primary -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Box(
@@ -575,12 +592,15 @@ private fun ApprovalButton(
             .glassSurface(
                 shape = RoundedCornerShape(12.dp),
                 cornerRadius = 12.dp,
-                tint = if (primary || danger) color else androidx.compose.ui.graphics.Color.Unspecified,
+                tint = fill,
+                // 玻璃主题下也做实心：半透明染色 + 白字在浅色玻璃上对比不够，
+                // 而这颗按钮本来就该是「一眼看得出该按哪个」的那一个
+                solid = filled,
                 onClick = withHaptic(onClick),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelLarge, color = color)
+        Text(text = text, style = MaterialTheme.typography.labelLarge, color = contentColor)
     }
 }
 

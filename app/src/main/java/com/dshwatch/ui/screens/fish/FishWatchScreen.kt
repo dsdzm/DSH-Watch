@@ -220,6 +220,8 @@ private fun FishWatchBody(
      */
     val hasVoice = messages.any { m ->
         if (m.role != Role.ASSISTANT) return@any false
+        // 报错也算「开过口」：这一轮确实发生过，再摆开场白会让人以为是新会话
+        if (m.status == MessageStatus.ERROR) return@any true
         val raw = if (live.messageId == m.id && live.text.isNotBlank()) live.text else m.content
         // 只回一个「已读」也算开过口：这时候开场白必须让位
         FishRhythm.isSilent(replyText(raw)) || rhythm.spoken(m.id, FishBubbles.split(raw).size)
@@ -487,8 +489,31 @@ private fun FishWatchBody(
                         )
                     }
                     when {
+                        /*
+                         * 这一轮失败了、而且一个字都没有：必须留下痕迹。
+                         *
+                         * 以前这里会走到下面的 `bubbles.take(0)` —— 一个气泡都不画，
+                         * 用户看到的就是「她加载了一会儿，然后什么都没说」，
+                         * 通知栏还报"跑完"。错误原因在 `m.error` 里，摆出来。
+                         */
+                        !mine && m.status == MessageStatus.ERROR && text.isEmpty() ->
+                            NoteStamp(
+                                "这条没发出来 · " +
+                                    m.error.ifBlank { "模型没有返回内容" }.take(80),
+                            )
+
                         // 沉默：只留一个已读回执，聊天框里不出现任何字
                         !mine && FishRhythm.isSilent(text) -> NoteStamp("已读")
+
+                        /*
+                         * 正文整段都是思考块（`<thinking>…</thinking>`，或者只有
+                         * "思考：…" 行）：`FishBubbles.split` 会把它剥成空表，
+                         * 而原文不是「已读」—— 上面的沉默分支接不住，下面
+                         * `take(0)` 又什么都不画，结果是**空气泡**。
+                         * 这种情况按「她看见了但没接话」处理。
+                         */
+                        !mine && m.status != MessageStatus.STREAMING &&
+                            text.isNotEmpty() && bubbles.isEmpty() -> NoteStamp("已读")
                         else -> bubbles.take(count).forEachIndexed { i, bubble ->
                             /*
                              * 正在打的那条，在第一个字出来之前不画。

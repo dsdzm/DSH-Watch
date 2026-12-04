@@ -1950,14 +1950,48 @@ class ChatEngine(
             )
 
             titleAsked = true
-            val result = streamStep(
+            val initialBody = if (continuation != null && step == 1) continuation.content else ""
+            var result = streamStep(
                 request = request,
                 placeholder = placeholder,
                 perf = perf,
                 // 续写时把已有正文作为起点：否则界面会先清空再长回来
-                initialText = if (continuation != null && step == 1) continuation.content else "",
+                initialText = initialBody,
             )
             _live.value = LiveDelta()
+
+            /*
+             * 空白回答兜底：先给一次「加大额度 + 只给结果」的机会。
+             *
+             * 推理型模型会把输出额度全花在思维链上（`finish_reason=length`），
+             * 或者只回 `reasoning_content` —— 这时 `content` 是空的，流却正常结束。
+             * 以前这里当成「说完了」直接 DONE：界面留一个空气泡，通知栏还报"跑完"，
+             * 用户完全不知道发生了什么（养鱼里就是"回答被吞了"）。
+             *
+             * 摘要请求早就有这套处理（见 [probe]），聊天主链路一直漏着。
+             * 工具轮不受影响：只调工具、正文为空是正常的。
+             */
+            if (result.text.isBlank() && result.toolCalls.isEmpty() &&
+                result.failure == null && !result.stopped
+            ) {
+                val baseMax = request.maxTokens.takeIf { it > 0 } ?: 1_024
+                val retryMax = maxOf(baseMax, (baseMax * 2).coerceIn(1_200, 8_192))
+                Logx.w(
+                    TAG,
+                    "这一轮正文为空（finish=${result.finishReason.ifBlank { "无" }}，" +
+                        "思考 ${result.reasoning.length} 字），加大额度重试一次",
+                )
+                result = streamStep(
+                    request = request.copy(
+                        maxTokens = retryMax,
+                        systemPrompt = request.systemPrompt + DIRECT_ANSWER_HINT,
+                    ),
+                    placeholder = placeholder,
+                    perf = perf,
+                    initialText = initialBody,
+                )
+                _live.value = LiveDelta()
+            }
 
             val estimated = result.usage == null
             val effectiveUsage = result.usage ?: TokenUsage(
@@ -2002,6 +2036,32 @@ class ChatEngine(
             }
 
             if (result.toolCalls.isEmpty()) {
+                /*
+                 * 重试后仍然没有正文：不许静默 DONE。
+                 *
+                 * 一条空的 assistant 消息会原样落盘，下次进来只看到一个空气泡 ——
+                 * 这正是用户说的「回答被吞了」。这里改成 ERROR 并把原因写进
+                 * `error`，界面至少能说清楚是「额度被思考吃光」还是「服务端空响应」。
+                 */
+                if (result.text.isBlank()) {
+                    val detail = blankAnswerDetail(result)
+                    failure = DshError.Blank(detail)
+                    finalize(
+                        conversationId = conv.id,
+                        messageId = placeholder.id,
+                        text = "",
+                        reasoning = result.reasoning,
+                        status = MessageStatus.ERROR,
+                        usage = if (effectiveUsage.isEmpty) null else effectiveUsage,
+                        error = "模型没有给出正文：$detail",
+                        provider = provider,
+                        model = model,
+                        estimated = estimated,
+                        toolCalls = emptyList(),
+                    )
+                    recordUsage(effectiveUsage, provider, model, conv.id, estimated)
+                    break
+                }
                 finalize(
                     conversationId = conv.id,
                     messageId = placeholder.id,
@@ -2214,6 +2274,27 @@ class ChatEngine(
         runCatching { com.dshwatch.domain.device.DeviceControlHub.end() }
     }
 
+    /**
+     * 空正文的具体成因 —— 别再用一句「模型没有返回内容」糊过去。
+     *
+     * 三种情况用户要做的事完全不同：额度被思考吃光（换更大的 max_tokens 或
+     * 换非推理模型）、被长度上限截断（同上）、服务端真的返回了空（查网关）。
+     */
+    private fun blankAnswerDetail(result: StepResult): String = when {
+        result.reasoning.isNotBlank() && result.finishReason == "length" ->
+            "它把输出额度都用在了思考上，没有留下正文（已加大额度重试）"
+
+        result.reasoning.isNotBlank() ->
+            "它只回了思考过程，没有给出正文（已要求直接作答，仍为空）"
+
+        result.finishReason == "length" ->
+            "输出被长度上限截断了，没有留下正文"
+
+        else ->
+            "服务端返回了空内容（finish=" +
+                result.finishReason.ifBlank { "无" } + "），可以重发或换个模型试试"
+    }
+
     /** 单步流式请求的产物 */
     private class StepResult(
         val text: String,
@@ -2222,6 +2303,13 @@ class ChatEngine(
         val usage: TokenUsage?,
         val failure: DshError?,
         val stopped: Boolean,
+        /**
+         * 服务端给的结束原因（`stop` / `length` / `content_filter`…）。
+         *
+         * 以前这个字段被直接丢掉，于是「额度被思考吃光、正文为空」和第二轮
+         * 正常结束看起来一模一样 —— 界面只能显示一个空气泡。
+         */
+        val finishReason: String = "",
     )
 
     /**
@@ -2255,6 +2343,7 @@ class ChatEngine(
         var usage: TokenUsage? = null
         var failure: DshError? = null
         var stopped = false
+        var finishReason = ""
         val throttle = perf.streamThrottleMs
         var lastFlush = System.currentTimeMillis()
 
@@ -2312,7 +2401,7 @@ class ChatEngine(
                         if (event.error is DshError.Canceled) stopped = true
                     }
 
-                    is ChatEvent.Finish -> Unit
+                    is ChatEvent.Finish -> finishReason = event.reason
                     ChatEvent.Completed -> Unit
                 }
             }
@@ -2334,6 +2423,7 @@ class ChatEngine(
             usage = usage,
             failure = failure,
             stopped = stopped,
+            finishReason = finishReason,
         )
     }
 
