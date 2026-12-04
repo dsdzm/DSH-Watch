@@ -502,6 +502,9 @@ interface AppStrings {
     val groupAgent: String
     val agentMode: String
     val agentMaxSteps: String
+    val agentFold: String
+    val agentFoldHint: String
+    val agentFoldOff: String
     val agentTools: String
     val agentToolsHint: String
     val agentClearApprovals: String
@@ -1091,6 +1094,9 @@ object Zh : AppStrings {
     override val groupAgent = "AI Agent"
     override val agentMode = "工具调用策略"
     override val agentMaxSteps = "步数限制"
+    override val agentFold = "上下文折叠"
+    override val agentFoldHint = "历史占到窗口的这个比例时折叠早期工具输出；在输入框发 /compact 可立即压缩"
+    override val agentFoldOff = "关闭"
     override val agentTools = "可用工具"
     override val agentToolsHint = ""
     override val agentClearApprovals = "清除「总是允许」记录"
@@ -1780,6 +1786,9 @@ object En : AppStrings {
     override val groupAgent = "AI Agent"
     override val agentMode = "Tool policy"
     override val agentMaxSteps = "Step limit"
+    override val agentFold = "Context folding"
+    override val agentFoldHint = "Fold older tool output at this share of the window; send /compact to compress now"
+    override val agentFoldOff = "Off"
     override val agentTools = "Available tools"
     override val agentToolsHint = "Tools the model may call"
     override val agentClearApprovals = "Clear \"always allow\" list"

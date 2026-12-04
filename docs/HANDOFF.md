@@ -6,7 +6,7 @@
 > 配套阅读：`AGENTS.md`（约定与坑）、`docs/PROJECT-DETAILS.md`（架构）、
 > `dshwatch-ugc/README.md`（服务端部署细节）。
 >
-> 最后更新：2026-11-28，对应 `1.24.2-beta.24`（versionCode 174）。
+> 最后更新：2026-12-04，对应 `1.24.2-beta.30`（versionCode 180）。
 
 ---
 
@@ -15,7 +15,7 @@
 | 资产 | 形态 | 现在的状态 |
 |---|---|---|
 | **DSH 肥鱼 App** | Kotlin/Compose 源码，约 11 万行 / 362 个文件 | 可构建、1697 条单测全绿 |
-| **GitHub 仓库** | `dsdzm/DSH-Watch`，**public**，GPL-3.0 | 线上代码到 `versionCode 164`，本地领先 11 个提交 |
+| **GitHub 仓库** | `dsdzm/DSH-Watch`，**public**，GPL-3.0 | 远端到 `versionCode 179`，本地再领先若干提交 |
 | **发版通道** | GitHub Releases（stable + beta 两条） | beta.24 已发 |
 | **社区服务端** | PHP 单文件路由 + MySQL，虚拟主机 | 线上运行中，`?a=stats` 正常 |
 | **证书** | ZeroSSL，`dshwatch.vxni.ink` | 有效至 **2027-02-26** |
@@ -48,7 +48,7 @@
 
 - `vxni.ink` 域名续费账户、星辰云主机到期时间
 - GitHub 仓库的 Issues / Discussions 有没有待处理
-- 当前版本基线：`versionCode 174` / `1.24.2-beta.24`
+- 当前版本基线：`versionCode 179` / `1.24.2-beta.29`（本地在发 180）
 
 ---
 
@@ -184,7 +184,7 @@ curl -s https://api.github.com/repos/dsdzm/DSH-Watch/releases | \
 第 ⑦ 步要看到资产名是 `dshwatch-175.apk`。**名字错 = 所有用户永远收不到更新，且不报错。**
 
 > 注意发版节奏：**beta Release 每版都发，源码每 5 次 beta 才 push 一次**（账号被封过）。
-> 当前计数 4/5，下一个 beta 正好该 push。详见 `AGENTS.md` §5.2。
+> 当前计数 0/5（基线 179），下一个推送点是 184。详见 `AGENTS.md` §5.2。
 
 ---
 
@@ -234,7 +234,7 @@ curl -s https://api.github.com/repos/dsdzm/DSH-Watch/releases | \
 - [ ] 能登录星辰云面板，能看到 `/wwwroot/` 文件列表
 - [ ] 能从 `config.php` 连上数据库（phpMyAdmin 能列表）
 - [ ] `dshwatch-ugc/` 完整拷走（含 `certs/`）
-- [ ] 知道当前版本基线 `174 / 1.24.2-beta.24`，知道推送计数 4/5
+- [ ] 知道当前版本基线 `179 / 1.24.2-beta.29`，知道推送计数 0/5（下个推送点 184）
 - [ ] 读完 `AGENTS.md` §6（注意事项）
 
 ---

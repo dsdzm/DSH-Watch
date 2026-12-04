@@ -622,6 +622,41 @@ fun AgentModeDialog(
 }
 
 /**
+ * 上下文折叠阈值选择。
+ *
+ * 用固定档位而不是滑杆：手表上一格一格的滑杆很难停在想要的值上，
+ * 而这个设置本身也不需要 1% 的精度 —— 40% 和 45% 对体验没有区别。
+ */
+@Composable
+fun FoldRatioDialog(
+    current: Float,
+    onPick: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s: AppStrings = LocalStrings.current
+    // 0 单独摆出来，其余按百分比。顺序固定，不跟着 current 变 ——
+    // 选项会跳位置的选择器，点第二次就点错了
+    val options = listOf(0f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f)
+    GlassDialog(
+        onDismissRequest = onDismiss,
+        title = s.agentFold,
+        maxContentHeight = 300,
+        content = {
+            options.forEach { ratio ->
+                val label = if (ratio <= 0f) s.agentFoldOff else "${(ratio * 100).toInt()}%"
+                GlassDialogRow(
+                    title = label,
+                    subtitle = if (ratio <= 0f) s.agentFoldHint else "",
+                    selected = kotlin.math.abs(ratio - current) < 0.001f,
+                    onClick = { onPick(ratio) },
+                )
+            }
+        },
+        buttons = { GlassDialogButton(s.done, primary = true, onClick = onDismiss) },
+    )
+}
+
+/**
  * 电脑上的审批。
  *
  * 与本地 agent 的 [ToolApprovalDialog] 分开：远端协议的决策只有

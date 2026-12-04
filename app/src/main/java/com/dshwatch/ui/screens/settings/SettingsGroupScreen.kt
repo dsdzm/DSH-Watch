@@ -59,6 +59,7 @@ import com.dshwatch.domain.model.ThemeMode
 import com.dshwatch.domain.model.WorkspaceLocation
 import com.dshwatch.domain.update.UpdateChannel
 import com.dshwatch.ui.components.AgentModeDialog
+import com.dshwatch.ui.components.FoldRatioDialog
 import com.dshwatch.ui.components.SegmentedRow
 import com.dshwatch.ui.components.SettingCard
 import com.dshwatch.ui.theme.LocalUiScale
@@ -284,6 +285,7 @@ private fun AbilityGroup(
     s: AppStrings,
 ) {
     var showAgentDialog by remember { mutableStateOf(false) }
+    var showFoldDialog by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
     val tools = container.toolRegistry.collectAsStateWithLifecycle().value.tools
 
@@ -309,6 +311,17 @@ private fun AbilityGroup(
             subtitle = s.entryAgentStepsDesc,
             trailing = "∞",
             showDivider = true,
+        )
+        SettingRow(
+            title = s.agentFold,
+            subtitle = s.agentFoldHint,
+            trailing = if (settings.contextFoldRatio <= 0f) {
+                s.agentFoldOff
+            } else {
+                "${(settings.contextFoldRatio * 100).toInt()}%"
+            },
+            showDivider = true,
+            onClick = { showFoldDialog = true },
         )
         SettingRow(
             title = s.agentTools,
@@ -361,6 +374,17 @@ private fun AbilityGroup(
             current = settings.agentMode,
             onPickMode = { mode -> update { it.copy(agentMode = mode) } },
             onDismiss = { showAgentDialog = false },
+        )
+    }
+
+    if (showFoldDialog) {
+        FoldRatioDialog(
+            current = settings.contextFoldRatio,
+            onPick = { ratio ->
+                update { it.copy(contextFoldRatio = ratio) }
+                showFoldDialog = false
+            },
+            onDismiss = { showFoldDialog = false },
         )
     }
 }

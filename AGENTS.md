@@ -242,8 +242,8 @@ beta Release 每版都发（`publish_update.py` 只调 Release API，不算推�
 - 计数：`git log -1 origin/main -- app/build.gradle.kts` 取远端 versionCode，
   与本地当前值相减，**差到 5 才推**。
 - 断点：`git log --oneline origin/main..HEAD` 看攒了几条。
-- **当前基线：远端 174**（2026-11-28 推送，含全部社区相关提交）。计数 0 / 5，
-  下一个该推的点是 `versionCode 179`。
+- **当前基线：远端 179**（2026-12-04 同步，175–179 已在远端）。计数 0 / 5，
+  下一个该推的点是 `versionCode 184`。
 
 ### 5.3 beta 发布清单
 
@@ -351,12 +351,11 @@ browser 与 OkHttp 跟随 301 时会把 POST 改写成 GET —— 旧版（≤ b
 
 ### 7.1 基线
 
-- 版本：`1.24.2-beta.24`（versionCode 174），测试通道已发
+- 版本：`1.24.2-beta.30`（versionCode 180），测试通道已发
 - 线上：`?a=stats` → 2 卡 / 4 用户 / 0 待处理举报
-- 单测：1697 通过（4 skip）
-- **推送计数：0 / 5**。远端基线 `versionCode 174` / `1.24.2-beta.24`，
-  本地与远端已同步（`git rev-list --left-right --count origin/main...HEAD` → `0 0`）。
-  上一个五轮（170→174）已随 2026-11-28 那次推送清零。
+- 单测：见 `./gradlew :app:testDebugUnitTest`（每版都会加用例，别记死数字）
+- **推送计数：0 / 5**。远端基线 `versionCode 179` / `1.24.2-beta.29`。
+  上一个五轮（175→179）已在远端。
 
 ### 7.2 待办
 

@@ -194,6 +194,16 @@ class ChatEngine(
     private var droppedPrefix: List<ChatMessage> = emptyList()
 
     /**
+     * `/compact` 设下的手动压缩比例；null 表示跟随设置里的
+     * [AppSettings.contextFoldRatio]。
+     *
+     * 刻意**不落盘**：这是一次临时决定（「这一轮太长了，先压一压」），
+     * 换会话就该回到默认值。存进会话文件反而会让用户下次打开一个旧会话时，
+     * 莫名其妙地还按 20% 在折。
+     */
+    private var compactRatio: Float? = null
+
+    /**
      * 长期记忆压缩后，发给模型的上下文从这里开始。
      *
      * 与 [droppedPrefix] 不是一回事：那个是「界面渲染窗口」的裁剪（数据还在磁盘上），
@@ -769,6 +779,18 @@ class ChatEngine(
         val trimmed = text.trim()
         // 只传文件不写字是合法用法（「这份合同有什么风险」），所以附件也算内容
         if (trimmed.isEmpty() && attachments.isEmpty()) return false
+
+        /*
+         * 斜杠命令先于一切。
+         *
+         * 放在「正在生成」的判定之前：压缩命令本来就不发请求，没必要等生成结束；
+         * 反过来，如果让它落到后面，用户在生成期间打 `/compact` 会看到
+         * 「正在生成中，先停止」—— 一个不联网的命令被拒，很费解。
+         */
+        if (attachments.isEmpty()) {
+            CompactCommand.parse(trimmed)?.let { return handleCompact(it) }
+        }
+
         if (job?.isActive == true) {
             _banner.value = Banner("正在生成中，先停止或等待完成")
             return false
@@ -796,6 +818,34 @@ class ChatEngine(
         }
         return true
     }
+
+    /**
+     * 执行 `/compact`。
+     *
+     * 返回 **true**：命令确实被处理了。调用方一律是
+     * `if (send(...)) 关掉输入页`，返回 false 会让输入页以为「没发出去」
+     * 而停在原地，用户看到 `/compact` 卡在输入框里 —— 明明已经生效了。
+     */
+    private fun handleCompact(parsed: CompactCommand.Parsed): Boolean {
+        when (parsed) {
+            is CompactCommand.Parsed.Set -> {
+                compactRatio = parsed.ratio
+                _banner.value = Banner(CompactCommand.describe(parsed.ratio))
+            }
+
+            CompactCommand.Parsed.Reset -> {
+                compactRatio = null
+                _banner.value = Banner("已恢复设置里的折叠阈值")
+            }
+
+            is CompactCommand.Parsed.Invalid -> _banner.value = Banner(parsed.message)
+            CompactCommand.Parsed.Help -> _banner.value = Banner(CompactCommand.help)
+        }
+        return true
+    }
+
+    /** 当前生效的折叠阈值：手动压缩优先，其次设置项 */
+    private fun foldRatioNow(settings: AppSettings): Float = compactRatio ?: settings.contextFoldRatio
 
     /**
      * 主动发言：在没有用户消息的情况下，让她说一轮。
@@ -1818,9 +1868,31 @@ class ChatEngine(
                         if (t.reasoning.isEmpty()) t else t.copy(reasoning = "")
                     }
                 }
-            val trimmed = TokenEstimator.trimToBudget(
+            /*
+             * 先折叠，再兜底截断。
+             *
+             * 折叠只压 `role=tool` 的正文，不动消息结构，也不动
+             * `tool_calls.arguments` —— 协议要求的
+             * `assistant(tool_calls) → tool...` 配对因此原样保持，
+             * 不会像直接截断那样把一组从中间切断而换来 400。
+             */
+            val folded = TokenEstimator.foldToBudget(
                 systemTokens = TokenEstimator.estimate(roundPrompt),
                 history = sendTurns,
+                contextWindow = provider.contextWindow,
+                maxOutputTokens = provider.maxTokens,
+                ratio = foldRatioNow(settings),
+            )
+            if (folded.foldedGroups > 0) {
+                Logx.i(
+                    "Chat",
+                    "折叠 ${folded.foldedGroups} 组工具输出，省约 ${folded.savedTokens} token" +
+                        if (folded.overBudget) "，仍超预算，交给截断兜底" else "",
+                )
+            }
+            val trimmed = TokenEstimator.trimToBudget(
+                systemTokens = TokenEstimator.estimate(roundPrompt),
+                history = folded.turns,
                 contextWindow = provider.contextWindow,
                 maxOutputTokens = provider.maxTokens,
                 maxTurns = Int.MAX_VALUE,

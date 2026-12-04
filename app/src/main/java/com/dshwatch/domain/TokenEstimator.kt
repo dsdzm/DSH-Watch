@@ -56,6 +56,144 @@ object TokenEstimator {
     fun estimateTurns(turns: List<com.dshwatch.domain.model.ChatTurn>): Int =
         turns.sumOf { estimateTurn(it) } + 2
 
+    /**
+     * 估算**真正会发出去**的量。
+     *
+     * 与 [estimateTurn] 的区别只有一处：不算 `ToolCallRecord.result`。
+     * 那个字段是给界面展示的，序列化时不会进请求（见 `OpenAiCompatBackend.addTurn`：
+     * tool 消息只发 `turn.content`）。用它来估算折叠效果会得出一个荒谬的结论 ——
+     * 工具结果压成一行了，估算值纹丝不动，于是折叠逻辑判定「没省下东西」而放弃。
+     */
+    internal fun estimateSentTurn(turn: com.dshwatch.domain.model.ChatTurn): Int {
+        var total = estimatePair(turn.role, turn.content)
+        if (turn.reasoning.isNotEmpty()) total += estimate(turn.reasoning)
+        turn.toolCalls.forEach { call ->
+            total += estimate(call.name) + estimate(call.arguments) + 8
+        }
+        return total
+    }
+
+    internal fun estimateSentTurns(turns: List<com.dshwatch.domain.model.ChatTurn>): Int =
+        turns.sumOf { estimateSentTurn(it) } + 2
+
+    /** 折叠一次的结果 */
+    data class FoldResult(
+        /** 折叠后的历史，可以直接交给 [trimToBudget] */
+        val turns: List<com.dshwatch.domain.model.ChatTurn>,
+        /** 折掉了几组（一组 = 一次助手调用 + 它带回的所有工具结果） */
+        val foldedGroups: Int = 0,
+        /** 估算省下的 token */
+        val savedTokens: Int = 0,
+        /** 折完仍然超出目标预算：调用方需要再用 [trimToBudget] 兜底 */
+        val overBudget: Boolean = false,
+    )
+
+    /** 折叠后每条工具结果保留多少字（够模型认出「做过什么」，不够它重读一遍） */
+    private const val FOLD_HEAD = 160
+
+    /** 最近这么多组永远不折：正在做的事必须完整，折了模型立刻开始瞎猜 */
+    const val FOLD_KEEP_GROUPS = 4
+
+    /**
+     * 按比例折叠早期的工具输出。
+     *
+     * ## 为什么折「工具结果」而不是「对话」
+     *
+     * 上下文里真正吃 token 的是工具输出：一次 `read_file` 几千字、一次
+     * `web_search` 上万字，而用户的问题和模型的回答通常只有几百字。
+     * 折掉工具输出能拿回七成以上的占用，而且模型的主线记忆
+     * （要做什么、已经回答过什么）一点不丢。
+     *
+     * ## 为什么保留头部
+     *
+     * 整条抹掉，模型会以为这个工具没调用过，转头重做一遍 —— 那比不折更贵。
+     * 留前 [FOLD_HEAD] 个字，它知道「读过这个文件、开头长这样」，
+     * 需要细节时用 `grep` 重查，而不是从头再读。
+     *
+     * ## 为什么不动 `arguments`
+     *
+     * 协议要求 `tool_calls.arguments` 原样回传，改一个字符都可能让某些网关
+     * 校验失败。所以折叠只碰 `role=tool` 的 content。
+     *
+     * @param ratio 触发阈值：历史占用超过「窗口 × ratio」就开始折。0 或负数 = 关闭
+     */
+    fun foldToBudget(
+        systemTokens: Int,
+        history: List<com.dshwatch.domain.model.ChatTurn>,
+        contextWindow: Int,
+        maxOutputTokens: Int,
+        ratio: Float,
+        keepRecentGroups: Int = FOLD_KEEP_GROUPS,
+    ): FoldResult {
+        val groups = groupsOf(history)
+        if (groups.isEmpty() || ratio <= 0f) return FoldResult(groups.flatten())
+
+        val unit = contextWindow - maxOutputTokens
+        if (unit <= 0) return FoldResult(groups.flatten())
+
+        /*
+         * 预算可能是负的：系统提示（全量工具表 + 各种 guide）本身就吃掉一两万 token，
+         * 小窗口模型上「窗口 × 阈值」还不够它一个人用。
+         *
+         * 这时**不能放弃折叠** —— 恰恰是这种时候最该折。用 0 兜底继续往下走，
+         * 结果会被标成 overBudget，交给调用方按真实窗口兜底截断。
+         */
+        val budget = ((unit * ratio.coerceAtMost(0.95f)).toInt() - systemTokens)
+            .coerceAtLeast(0)
+
+        var total = estimateSentTurns(groups.flatten()) + systemTokens
+        if (total <= budget) return FoldResult(groups.flatten())
+
+        // 从最后一组往前，前 keepRecentGroups 组原样保留
+        val folded = ArrayList<List<com.dshwatch.domain.model.ChatTurn>>(groups.size)
+        var foldedCount = 0
+        var saved = 0
+        val startIndex = (groups.size - keepRecentGroups).coerceAtLeast(0)
+        for ((index, group) in groups.withIndex()) {
+            if (index >= startIndex) {
+                folded.add(group)
+                continue
+            }
+            val before = estimateSentTurns(group)
+            val after = group.map(::foldTurn)
+            val afterCost = estimateSentTurns(after)
+            if (afterCost < before) {
+                foldedCount++
+                saved += before - afterCost
+            }
+            folded.add(after)
+        }
+
+        total -= saved
+        return FoldResult(
+            turns = folded.flatten(),
+            foldedGroups = foldedCount,
+            savedTokens = saved,
+            overBudget = total > budget,
+        )
+    }
+
+    /** 折叠标记。认出来就别再折一次 —— 二次折叠会把保留下来的头部也吃掉。 */
+    private const val FOLD_MARK = "〔已折叠"
+
+    /**
+     * 单条消息的折叠：只动 `role=tool` 的正文。
+     *
+     * 已经折过的跳过；短于 [FOLD_HEAD] 两倍的也跳过 ——
+     * 省不下几个字，反而多一行占位符。
+     */
+    private fun foldTurn(turn: com.dshwatch.domain.model.ChatTurn): com.dshwatch.domain.model.ChatTurn {
+        if (turn.toolCallId.isBlank()) return turn
+        val text = turn.content
+        if (text.length <= FOLD_HEAD * 2 || text.contains(FOLD_MARK)) return turn
+
+        val head = text.take(FOLD_HEAD).trimEnd()
+        val omitted = text.length - head.length
+        return turn.copy(
+            content = "$head…\n$FOLD_MARK，省略 $omitted 字〕",
+        )
+    }
+
     private fun isCjk(ch: Char): Boolean {
         val c = ch.code
         return (c in 0x4E00..0x9FFF) ||   // 中日韩统一表意

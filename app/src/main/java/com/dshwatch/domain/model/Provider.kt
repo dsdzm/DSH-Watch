@@ -363,6 +363,17 @@ data class AppSettings(
     val agentMode: AgentMode = AgentMode.AUTO_ALL,
     /** 单次任务最多跑几步，防止在手表上无限循环烧 token */
     val maxAgentSteps: Int = 8,
+    /**
+     * 上下文折叠阈值：历史估算占用超过「模型窗口 × 这个比例」时，
+     * 把更早的工具输出压成一行（`TokenEstimator.foldToBudget`）。
+     *
+     * 0 = 关闭折叠，回到老行为：只要不超出真实窗口就一条不动，超了就硬截断。
+     *
+     * 默认 0.6 而不是更激进的值：折叠会让模型看不到工具输出的细节，
+     * 它可能因此重读一遍文件 —— 折得太早反而更费。0.6 是「装得下就别折腾，
+     * 快装不下了才动手」的分界。
+     */
+    val contextFoldRatio: Float = 0.6f,
     /** 用户点过「总是允许」的工具名 */
     val autoApprovedTools: Set<String> = emptySet(),
 
