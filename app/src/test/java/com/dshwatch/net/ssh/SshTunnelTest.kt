@@ -96,8 +96,44 @@ class SshTunnelTest {
     }
 
     @Test
-    fun `主机密钥变了要中止`() = runBlocking {
-        val first = SshTunnel.connect(target, "swordfish")
+    fun `连到网页端口时直接说那不是 SSH`() = runBlocking {
+        // 模拟把 dsh web 的端口当成 SSH 端口：TCP 通，但对面只说 HTTP
+        val web = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        Thread({
+            while (!web.isClosed) {
+                val c = runCatching { web.accept() }.getOrNull() ?: break
+                Thread({
+                    runCatching {
+                        c.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".toByteArray())
+                        c.getOutputStream().flush()
+                        Thread.sleep(800)
+                    }
+                    runCatching { c.close() }
+                }).apply { isDaemon = true }.start()
+            }
+        }, "web").apply { isDaemon = true }.start()
+
+        try {
+            val error = runCatching {
+                SshTunnel.connect(
+                    SshTarget(host = "127.0.0.1", port = web.localPort, user = "watch"),
+                    "swordfish",
+                    timeoutMs = 400,
+                )
+            }.exceptionOrNull()
+
+            assertThat(error).isInstanceOf(SshError.Network::class.java)
+            val text = (error as SshError).describeForUser()
+            assertThat(text).contains("网页服务")
+            // 用户不该再看到 jsch 的原始异常
+            assertThat(text).doesNotContain("Read timed out")
+        } finally {
+            web.close()
+        }
+    }
+
+    @Test
+    fun `主机密钥变了要中止`() = runBlocking {        val first = SshTunnel.connect(target, "swordfish")
         val fp = first.fingerprint
         first.close()
         assertThat(fp).isNotEmpty()

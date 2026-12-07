@@ -127,7 +127,7 @@ fun DshConnectSection(
         }
     }
 
-    fun connect() {
+    fun connect(portOverride: Int? = null) {
         scope.launch {
             busy = true
             result = null
@@ -135,7 +135,7 @@ fun DshConnectSection(
             status = "准备中…"
             val target = SshTarget(
                 host = draft.sshHost.trim(),
-                port = draft.sshPort,
+                port = portOverride ?: draft.sshPort,
                 user = draft.sshUser.trim(),
                 command = draft.sshCommand.ifBlank { "dsh web" },
                 cwd = draft.sshCwd.trim(),
@@ -150,7 +150,7 @@ fun DshConnectSection(
                 }
             }.onSuccess { link ->
                 // 首次连接把指纹记下来，之后每次比对 —— 变了就说明可能有人插在中间
-                onDraftChange(draft.copy(sshFingerprint = link.fingerprint))
+                onDraftChange(draft.copy(sshPort = target.port, sshFingerprint = link.fingerprint))
                 linked = true
                 remoteLinked = false
                 val sessions = runCatching { container.dshLink.listSessions().size }.getOrDefault(-1)
@@ -250,7 +250,7 @@ fun DshConnectSection(
     Spacer(Modifier.height(6.dp))
 
     TextRow(
-        label = "端口",
+        label = "端口（SSH，一般 22）",
         value = draft.sshPort.toString(),
         placeholder = "22",
         keyboardType = KeyboardType.Number,
@@ -330,6 +330,21 @@ fun DshConnectSection(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+        )
+    }
+
+    // 端口填错的概率远高于「SSH 真的开在非 22」：dsh web 的 3080/4096 被当成
+    // SSH 端口时，TCP 通、握手不回，最后就是一句 Read timed out。这里给一个
+    // 一键改回 22 的入口，省得用户滚回去改数字再点一次。
+    if (failed && !busy && draft.sshPort != 22 && result?.contains("22") == true) {
+        Spacer(Modifier.height(4.dp))
+        GhostButton(
+            text = "改用 22 端口再试",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                onDraftChange(draft.copy(sshPort = 22))
+                connect(portOverride = 22)
+            },
         )
     }
 
