@@ -309,7 +309,8 @@ class ChatEngine(
         val model = modelOverride.ifBlank {
             sessionModel ?: provider.defaultModel.ifBlank { provider.models.firstOrNull().orEmpty() }
         }
-        if (model.isBlank()) {
+        // DSH 用哪个模型由电脑上的 harness 决定，defaultModel 本来就是空的
+        if (model.isBlank() && provider.requiresModel) {
             throw DshError.BadConfig("供应商「${provider.name}」还没有选择模型")
         }
         val key = if (provider.accountAuth) {
@@ -666,10 +667,20 @@ class ChatEngine(
         title: String = "",
     ): Conversation {
         val p = settings.activeProvider
+        /*
+         * DSH 的会话活在电脑上。
+         *
+         * 新建对话时接着供应商上记着的那个远端会话，而不是每次 create 一个新的 ——
+         * 否则用户在电脑上明明有一个跑在项目目录里的会话，手表这边却每次都在
+         * 空目录里开一个，模型第一句话就是「工作目录是空的」。
+         * 想从零开始，在供应商页解除绑定即可。
+         */
+        val remote = if (p?.isDshServer == true) p.lastRemoteSession else ""
         val conv = ConversationStore.newConversation(
             providerId = p?.id.orEmpty(),
             model = p?.defaultModel.orEmpty(),
             presetId = p?.presetId ?: settings.activePresetId,
+            remoteSessionId = remote,
         ).copy(
             scene = com.dshwatch.domain.roleplay.Scenes.of(scene),
             roleCardId = roleCardId,
@@ -1362,12 +1373,22 @@ class ChatEngine(
         val model = modelOverride.ifBlank {
             sessionModel ?: provider.defaultModel.ifBlank { provider.models.firstOrNull().orEmpty() }
         }
-        if (model.isBlank()) {
+        if (model.isBlank() && provider.requiresModel) {
             _banner.value = Banner("供应商「${provider.name}」还没有选择模型，请到「供应商」里选一个")
             return
         }
 
         var conv = _conversation.value ?: startNew(settings)
+        /*
+         * 老会话没有远端 id、但供应商上绑了一个：直接接上。
+         *
+         * 用户通常是「连上电脑 → 在供应商页选好会话 → 回聊天继续」，
+         * 这时当前会话是绑定之前建的。不补这一步，他会以为绑定没生效。
+         */
+        if (provider.isDshServer && conv.remoteSessionId.isBlank() && provider.lastRemoteSession.isNotBlank()) {
+            conv = conv.copy(remoteSessionId = provider.lastRemoteSession)
+            _conversation.value = conv
+        }
         val perf = perfProvider()
 
         val history = existingHistory ?: _messages.value
@@ -2401,8 +2422,12 @@ class ChatEngine(
 
                     is ChatEvent.RemoteSession -> {
                         val conv = _conversation.value
-                        if (conv != null && event.id.isNotBlank() && conv.remoteSessionId != event.id) {
-                            _conversation.value = conv.copy(remoteSessionId = event.id)
+                        if (conv != null && event.id.isNotBlank()) {
+                            if (conv.remoteSessionId != event.id) {
+                                _conversation.value = conv.copy(remoteSessionId = event.id)
+                            }
+                            // 记在供应商上：下一个新对话直接接着这条，不再在电脑上开新的空会话
+                            rememberRemoteSession(conv.providerId, event.id)
                         }
                     }
 
@@ -2647,6 +2672,25 @@ class ChatEngine(
             sessionApproved = sessionApproved,
             mustConfirm = mustConfirm,
         )
+
+    /**
+     * 把远端会话 id 记到供应商上。
+     *
+     * 只影响「下一次新建对话从哪儿开始」，不改当前会话 —— 它自己已经带着 id。
+     * 写失败也不影响这一轮：最坏结果只是下次又在电脑上开一个新会话。
+     */
+    private suspend fun rememberRemoteSession(providerId: String, sessionId: String) {
+        if (providerId.isBlank()) return
+        runCatching {
+            settingsRepo.update { st ->
+                val idx = st.providers.indexOfFirst { it.id == providerId }
+                if (idx < 0 || st.providers[idx].lastRemoteSession == sessionId) return@update st
+                val list = st.providers.toMutableList()
+                list[idx] = list[idx].copy(lastRemoteSession = sessionId)
+                st.copy(providers = list)
+            }
+        }
+    }
 
     /** 把某条助手消息里的工具记录替换成最新状态，并落盘 */
     private suspend fun updateToolCall(messageId: String, record: ToolCallRecord) {

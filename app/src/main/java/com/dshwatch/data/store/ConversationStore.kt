@@ -309,6 +309,7 @@ class ConversationStore(
             model: String,
             presetId: String,
             title: String = "新对话",
+            remoteSessionId: String = "",
         ): Conversation {
             val now = System.currentTimeMillis()
             val id = Ids.new()
@@ -321,6 +322,7 @@ class ConversationStore(
                 model = model,
                 presetId = presetId,
                 workDir = defaultWorkDir(id),
+                remoteSessionId = remoteSessionId,
             )
         }
 

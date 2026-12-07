@@ -563,7 +563,17 @@ fun ProviderEditScreen(
 
             SectionHeader(s.modelsTitle)
             SettingCard {
-                if (!draft.isBuiltin) {
+                if (draft.type == ProviderType.DSH_SERVER) {
+                    Text(
+                        text = if (LocalStrings.current.isChinese) {
+                            "模型由电脑上的 DeepSeek Harness 决定，手表这边不用选"
+                        } else {
+                            "The model is chosen by the harness on your computer"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (!draft.isBuiltin) {
                     TextRow(
                         label = s.defaultModel,
                         value = draft.defaultModel,

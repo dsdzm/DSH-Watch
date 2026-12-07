@@ -1,23 +1,34 @@
 package com.dshwatch.ui.screens.pair
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dshwatch.BuildConfig
 import com.dshwatch.core.AppContainer
 import com.dshwatch.domain.model.Provider
 import com.dshwatch.net.dshweb.DshLink
+import com.dshwatch.net.dshweb.DshSession
 import com.dshwatch.net.remote.RemoteCredentials
 import com.dshwatch.net.remote.RemotePairing
 import com.dshwatch.net.ssh.DshSshStep
@@ -320,6 +331,147 @@ fun DshConnectSection(
             style = MaterialTheme.typography.labelSmall,
             color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
         )
+    }
+
+    if (linked) {
+        DshSessionPicker(
+            container = container,
+            draft = draft,
+            onDraftChange = onDraftChange,
+        )
+    }
+}
+
+/**
+ * 电脑上已有的会话。
+ *
+ * 为什么必须有这一块：DSH 的「工作目录」是**会话的属性**，不是连接的属性。
+ * 手表以前每次都 `session/create` 一个新会话，那个会话的 cwd 是空的 ——
+ * 于是模型第一句话就是「我的工作目录是空的」，明明电脑上那个跑在项目里的
+ * 会话就在旁边。
+ *
+ * 绑定之后，新对话会直接把 prompt 投进这个远端会话，历史、工作目录、
+ * 模型设置全都跟着它。
+ */
+@Composable
+private fun DshSessionPicker(
+    container: AppContainer,
+    draft: Provider,
+    onDraftChange: (Provider) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var sessions by remember { mutableStateOf<List<DshSession>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+
+    fun load() {
+        scope.launch {
+            loading = true
+            error = ""
+            runCatching { container.dshLink.listSessions() }
+                .onSuccess { sessions = it.sortedByDescending { s -> s.updatedAt } }
+                .onFailure { error = it.message ?: it.javaClass.simpleName }
+            loading = false
+        }
+    }
+
+    // 连上就自动读一次：用户刚连完最想看的就是「我电脑上有哪些会话」
+    LaunchedEffect(Unit) { load() }
+
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = "电脑上的会话",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(2.dp))
+    Text(
+        text = "选一个继续，工作目录和历史都跟着它。不选就每次新建一个空会话。",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.outline,
+    )
+    Spacer(Modifier.height(5.dp))
+
+    when {
+        loading -> Text(
+            text = "读取中…",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+
+        error.isNotBlank() -> Text(
+            text = "读不到会话列表：$error",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+
+        sessions.isEmpty() -> Text(
+            text = "电脑上还没有会话。发第一条消息时会自动建一个。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+
+        else -> {
+            val shown = if (showAll) sessions else sessions.take(6)
+            shown.forEach { s ->
+                val selected = s.id == draft.lastRemoteSession
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
+                        )
+                        .clickable { onDraftChange(draft.copy(lastRemoteSession = s.id)) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = s.displayTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = s.cwd.ifBlank { "（电脑默认目录）" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (selected) {
+                        Text(
+                            text = "已绑定",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            if (!showAll && sessions.size > shown.size) {
+                GhostButton(
+                    text = "显示全部 ${sessions.size} 个",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showAll = true },
+                )
+            }
+            if (draft.lastRemoteSession.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                GhostButton(
+                    text = "不绑定，下次新建会话",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onDraftChange(draft.copy(lastRemoteSession = "")) },
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            GhostButton(text = "刷新列表", modifier = Modifier.fillMaxWidth(), onClick = { load() })
+        }
     }
 }
 

@@ -159,6 +159,15 @@ data class Provider(
 ) {
     val isDshServer: Boolean get() = type == ProviderType.DSH_SERVER
 
+    /**
+     * 这条供应商需不需要在手表上选模型。
+     *
+     * 直连 API 必须选（没有模型名请求直接 400）；DSH 服务器不用 —— 用哪个模型
+     * 由电脑上的 harness 决定，手表既看不到也改不了，`defaultModel` 永远是空的。
+     * 以前聊天入口一律要求模型非空，于是 DSH 连上了也发不出第一条消息。
+     */
+    val requiresModel: Boolean get() = type != ProviderType.DSH_SERVER
+
     /** 是否走 OpenAI Responses 协议 */
     val usesResponses: Boolean
         get() = type == ProviderType.OPENAI_COMPAT && wireApi == WireApi.RESPONSES

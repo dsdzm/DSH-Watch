@@ -351,6 +351,61 @@ class ChatEngineTest {
     }
 
     @Test
+    fun `dsh provider does not need a model on the watch`() = runTest {
+        val backend = ScriptedBackend(listOf(listOf(ChatEvent.Text("ok"), ChatEvent.Completed)))
+        val dsh = provider.copy(
+            type = ProviderType.DSH_SERVER,
+            defaultModel = "",
+            models = emptyList(),
+        )
+        val settings = AppSettings(providers = listOf(dsh), activeProviderId = dsh.id)
+        val (engine, _) = buildEngine(this, settings, backend)
+
+        engine.send("hi")
+        advanceUntilIdle()
+
+        // 以前这里会被「还没有选择模型」拦住：DSH 连上了也发不出第一条消息
+        assertThat(backend.calls).isEqualTo(1)
+        assertThat(engine.banner.value).isNull()
+        assertThat(backend.requests.single().model).isEmpty()
+    }
+
+    @Test
+    fun `new conversation reuses the bound remote session`() = runTest {
+        val backend = ScriptedBackend(emptyList())
+        val dsh = provider.copy(type = ProviderType.DSH_SERVER, lastRemoteSession = "remote-42")
+        val settings = AppSettings(providers = listOf(dsh), activeProviderId = dsh.id)
+        val (engine, _) = buildEngine(this, settings, backend)
+
+        engine.newConversation(settings)
+        advanceUntilIdle()
+
+        // 否则每次新建对话都会在电脑上多出一个空 cwd 的会话
+        assertThat(engine.conversation.value?.remoteSessionId).isEqualTo("remote-42")
+    }
+
+    @Test
+    fun `backend created remote session is written back to the conversation`() = runTest {
+        val backend = ScriptedBackend(
+            listOf(
+                listOf(
+                    ChatEvent.RemoteSession("remote-7"),
+                    ChatEvent.Text("ok"),
+                    ChatEvent.Completed,
+                )
+            )
+        )
+        val dsh = provider.copy(type = ProviderType.DSH_SERVER)
+        val settings = AppSettings(providers = listOf(dsh), activeProviderId = dsh.id)
+        val (engine, _) = buildEngine(this, settings, backend)
+
+        engine.send("hi")
+        advanceUntilIdle()
+
+        assertThat(engine.conversation.value?.remoteSessionId).isEqualTo("remote-7")
+    }
+
+    @Test
     fun `failure event is surfaced on the message and the banner`() = runTest {
         val backend = ScriptedBackend(listOf(listOf(ChatEvent.Failure(DshError.Http(401, "bad key")))))
         val (engine, _) = buildEngine(this, settingsWithProvider(), backend)
