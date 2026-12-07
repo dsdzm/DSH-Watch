@@ -25,6 +25,14 @@ data class ChatRequest(
     val reasoningEffort: ReasoningEffort,
     val usageInStream: Boolean,
     val remoteSessionId: String = "",
+    /**
+     * 本地会话 id。
+     *
+     * 只给「按会话做路由」的网关用（目前是 OpenCode Go 的 `x-opencode-session`）。
+     * 主对话传 conversationId；摘要、标题这类后台请求留空，由后端用固定兜底值 ——
+     * 那类请求本来就没有会话，随机生成反而会污染它的路由缓存。
+     */
+    val sessionKey: String = "",
     /** OpenAI function-calling 格式的工具声明；为空表示不带工具（纯对话） */
     val tools: List<kotlinx.serialization.json.JsonObject> = emptyList(),
     /** auto / none / required */
@@ -240,6 +248,17 @@ private fun httpHint(code: Int, body: String): String {
         401, 403 -> "检查 API Key 是否正确、是否有多余空格"
         404 -> "Base URL 通常需要包含 /v1"
         429 -> "降低频率，或换用不限额的模型"
+        /*
+         * OpenCode Go 的会话闸门。官方地址会自动补 x-opencode-session，
+         * 会走到这里通常是因为填了自建反代、而反代把这个头吃掉了。
+         */
+        400 -> if (body.contains("MissingSessionID") || body.contains("x-opencode-session")) {
+            "这个网关要求 x-opencode-session 会话头。用官方 https://opencode.ai/zen/go/v1 会自动补；" +
+                "填的是自建反代的话，需要在反代上放行并透传这个头"
+        } else {
+            null
+        }
+
         else -> null
     }
     return if (hint == null) trimmed else "$hint\n$trimmed"

@@ -1927,6 +1927,8 @@ class ChatEngine(
                 reasoningEffort = provider.reasoningEffort,
                 usageInStream = provider.requestUsageInStream,
                 remoteSessionId = conv.remoteSessionId,
+                // OpenCode Go 按会话路由：同一会话的所有请求（含重试）必须是同一个值
+                sessionKey = conv.id,
                 tools = roundSpecs,
                 /*
                  * 服务端起标题：只在第一轮问一次。

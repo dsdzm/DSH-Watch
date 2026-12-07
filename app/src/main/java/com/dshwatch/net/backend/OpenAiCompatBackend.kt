@@ -338,12 +338,14 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         ua: String? = null,
     ): Pair<Int, String> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            val req = Request.Builder()
+            val builder = Request.Builder()
                 .url(url)
                 .apply {
                     authHeader(apiKey, accountAuth)
-                    if (ua != null) header("User-Agent", ua)
+                    OpencodeSession.userAgent(ua, url)?.let { header("User-Agent", it) }
                 }
+            OpencodeSession.apply(builder, url, OpencodeSession.FALLBACK)
+            val req = builder
                 .header("Accept", "application/json")
                 .get()
                 .build()
@@ -360,12 +362,14 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         accountAuth: Boolean = false,
         ua: String? = null,
     ): Pair<Int, String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        val req = Request.Builder()
+        val builder = Request.Builder()
             .url(url)
             .apply {
                 authHeader(apiKey, accountAuth)
-                if (ua != null) header("User-Agent", ua)
+                OpencodeSession.userAgent(ua, url)?.let { header("User-Agent", it) }
             }
+        OpencodeSession.apply(builder, url, OpencodeSession.FALLBACK)
+        val req = builder
             .header("Accept", accept)
             .post(body.toRequestBody(Http.JSON_MEDIA))
             .build()
@@ -472,12 +476,16 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
             withTitle = r.titleRequested,
             withReasoning = withReasoning,
         )
-        return Request.Builder()
+        val builder = Request.Builder()
             .url(endpoint)
             .apply {
                 authHeader(r.apiKey, r.accountAuth)
-                ClientUa.of(r.provider)?.let { header("User-Agent", it) }
+                OpencodeSession.userAgent(ClientUa.of(r.provider), endpoint)?.let {
+                    header("User-Agent", it)
+                }
             }
+        OpencodeSession.apply(builder, endpoint, r.sessionKey)
+        return builder
             .header("Accept", if (r.stream) "text/event-stream" else "application/json")
             .post(payload.toRequestBody(Http.JSON_MEDIA))
             .build()
