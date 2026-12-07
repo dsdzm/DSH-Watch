@@ -163,7 +163,7 @@ class DshMux(
             }
         }
 
-        val socket = Http.client.newWebSocket(request, listener)
+        val socket = Http.ws.newWebSocket(request, listener)
         awaitClose {
             runCatching { socket.cancel() }
         }
@@ -215,7 +215,7 @@ class DshMux(
                 close()
             }
         }
-        val socket = Http.client.newWebSocket(request, listener)
+        val socket = Http.ws.newWebSocket(request, listener)
         awaitClose { runCatching { socket.cancel() } }
     }
 

@@ -127,6 +127,22 @@ sealed class DshError(message: String, val hint: String? = null) : Exception(mes
      */
     class Blank(val detail: String) : DshError("模型没有给出正文", detail)
 
+    /**
+     * 等不下去了。
+     *
+     * 以前这一轮对话是**总时长 300 秒**硬切：SSH 隧道下跑一个带工具的长任务，
+     * 五分钟根本不够，超时后 `job.cancel()` 抛出的 `CancellationException`
+     * 又被当成普通异常，界面显示成「服务端错误：z was cancelled」
+     * （`z` 是混淆后的协程类名）。用户看到的是服务端坏了，实际上是客户端不等了。
+     *
+     * 现在只在一件事上判超时：**连续几分钟没有任何新事件**。只要还在出字、
+     * 还在跑工具，就继续等；真断了才报，并且明说「远端可能还在跑」。
+     */
+    class Timeout(val detail: String) : DshError(
+        detail,
+        "电脑上可能还在继续。重新进入这个会话能看到最新进度；用的是 SSH 的话，先到「供应商」里确认连接还在",
+    )
+
     object Canceled : DshError("已停止")
 
 
@@ -150,6 +166,7 @@ sealed class DshError(message: String, val hint: String? = null) : Exception(mes
             is Server -> "服务端错误"
             is Parse -> "响应格式异常"
             is Blank -> "模型没有给出正文"
+            is Timeout -> "等待超时"
             Canceled -> "已停止"
         }
 
@@ -173,6 +190,9 @@ sealed class DshError(message: String, val hint: String? = null) : Exception(mes
     companion object {
         fun from(t: Throwable): DshError = when (t) {
             is DshError -> t
+            // 取消不是故障：协程被取消时 message 是「<混淆后的类名> was cancelled」，
+            // 直接落到 else 会显示成「服务端错误：z was cancelled」
+            is kotlinx.coroutines.CancellationException -> Canceled
             is java.io.IOException -> Network(t)
             is kotlinx.serialization.SerializationException -> Parse(t.message ?: "JSON 解析失败")
             else -> DshError.Server("${t.javaClass.simpleName}: ${t.message ?: "未知错误"}")

@@ -111,7 +111,8 @@ class DshSshLink(
     val reused: Boolean,
     val fingerprint: String,
 ) {
-    val alive: Boolean get() = true
+    /** 隧道断了就是断了：上层据此提前给出「重新连接」，而不是等请求超时 */
+    val alive: Boolean get() = tunnel.connected
 
     fun close() {
         runCatching { tunnel.close() }

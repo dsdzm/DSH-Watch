@@ -90,7 +90,8 @@ class DshLink {
     /** 已登录的主机；null 表示当前没连上 */
     fun host(): DshWebHost? = link?.host
 
-    val connected: Boolean get() = link != null || remote?.connected == true
+    /** SSH 会话 / Remote 隧道是否真的还活着 —— 不是「填过地址」就算已连接 */
+    val connected: Boolean get() = link?.alive == true || remote?.connected == true
 
     /** 连上时远端 `dsh web` 的端口，用于界面上显示「连的是哪个实例」；Remote 没有端口 */
     val remotePort: Int? get() = link?.remotePort

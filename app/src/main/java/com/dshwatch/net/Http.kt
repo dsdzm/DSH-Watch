@@ -31,6 +31,20 @@ object Http {
     }
 
     /**
+     * WebSocket 专用：**必须有 ping**。
+     *
+     * 会话流和 `$events` 都是长连接。SSH 隧道被 NAT / 路由悄悄掐掉时，
+     * TCP 不会主动告诉 App，OkHttp 也没设读超时（WebSocket 不看 readTimeout），
+     * 于是一条已经死掉的连接能安静挂好几分钟 —— 聊天那边表现为「发出去没反应」。
+     * 20 秒一个 ping，三个周期收不到 pong 就会 onFailure，上层才能立刻给出提示。
+     */
+    val ws: OkHttpClient by lazy {
+        client.newBuilder()
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
      * 后台一次性请求专用的客户端：**必须有硬超时**。
      *
      * 长期记忆整理、每日动态、标题这类请求和聊天不同 —— 聊天慢用户看得见

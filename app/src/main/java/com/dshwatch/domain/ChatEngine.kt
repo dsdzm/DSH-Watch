@@ -2008,7 +2008,15 @@ class ChatEngine(
                     reasoning = result.reasoning,
                     status = MessageStatus.ERROR,
                     usage = if (result.text.isBlank()) null else effectiveUsage,
-                    error = result.failure.friendly + "：" + result.failure.message.orEmpty(),
+                    /*
+                     * 用 describeForUser() 而不是「friendly：message」。
+                     *
+                     * 后者有两处失真：BadConfig 的 message 也是「配置有误」，
+                     * 拼出来是「配置有误：配置有误」，真正的 detail 在 hint 里被丢掉；
+                     * Server 则把「服务端错误」和底层原话硬拼，才有了线上那句
+                     * 「服务端错误：z was cancelled」—— 一个客户端取消被说成服务端故障。
+                     */
+                    error = result.failure.describeForUser(),
                     provider = provider,
                     model = model,
                     estimated = estimated,

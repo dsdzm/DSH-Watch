@@ -5,14 +5,18 @@ import com.dshwatch.net.dshweb.DshLink
 import com.dshwatch.net.dshweb.DshSessionChannel
 import com.dshwatch.net.dshweb.DshWebError
 import com.dshwatch.net.dshweb.MuxEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * DSH 服务器模式：连接你自己电脑上运行的 DeepSeek Harness。
@@ -43,6 +47,28 @@ class DshServerBackend(
     }
 
     override fun streamChat(request: ChatRequest): Flow<ChatEvent> = channelFlow {
+        /*
+         * 先看链路还在不在。
+         *
+         * SSH 隧道断了但界面还停在「已连接」时，旧代码会照常开 mux，
+         * 然后拿回一个 WebSocket 的 "Connection refused"，最后显示成
+         * 「服务端错误」—— 用户以为是 DSH 坏了。直接说清楚是连接掉了。
+         */
+        if (!link.connected) {
+            send(
+                ChatEvent.Failure(
+                    DshError.BadConfig(
+                        if (link.mode == DshLink.Mode.NONE) {
+                            "还没有连接电脑上的 DSH。到「供应商 → DSH 服务器」里点连接"
+                        } else {
+                            "到这台电脑的连接已经断开。到「供应商 → DSH 服务器」里重新连接（电脑别睡眠，手表别离网）"
+                        }
+                    )
+                )
+            )
+            return@channelFlow
+        }
+
         val mux = link.mux()
         if (mux == null) {
             send(
@@ -78,6 +104,16 @@ class DshServerBackend(
      *
      * 顺序不能反：先 prompt 再开 follow，中间那几百毫秒的增量就永久丢了
      * （Host 不重放已经发出的流式帧），表现是「回答开头缺几个字」。
+     *
+     * ## 超时只按「多久没动静」算
+     *
+     * 旧实现是**总时长 300 秒**硬切。SSH 隧道下跑一个带工具的任务，五分钟很容易
+     * 就过去了；超时后 `job.cancel()` 抛的 `CancellationException` 又被当普通异常，
+     * 界面显示「服务端错误：z was cancelled」（`z` 是混淆后的协程类名）。
+     * 用户以为是服务端坏了，其实是客户端不等了。
+     *
+     * 现在每收到一帧就记一次时间，**连续 [IDLE_TIMEOUT_MS] 没有任何事件**才判死；
+     * 另外留一个 [TURN_HARD_CAP_MS] 的硬上限，防止流一直发心跳却永远不结束。
      */
     private suspend fun followTurn(
         scope: ProducerScope<ChatEvent>,
@@ -87,17 +123,23 @@ class DshServerBackend(
     ) {
         val prompted = AtomicBoolean(false)
         val sawDelta = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
         val finished = CompletableDeferred<Unit>()
+        val lastEventAt = AtomicLong(System.currentTimeMillis())
 
         val job = scope.launch {
             try {
                 mux.follow(sessionId).collect { event ->
+                    lastEventAt.set(System.currentTimeMillis())
                     when (event) {
                         is MuxEvent.Snapshot -> {
                             if (prompted.compareAndSet(false, true)) {
                                 scope.launch {
                                     try {
                                         link.prompt(sessionId, text)
+                                    } catch (c: CancellationException) {
+                                        // 用户停止 / 超时：不算失败
+                                        finished.complete(Unit)
                                     } catch (t: Throwable) {
                                         scope.send(ChatEvent.Failure(toDshError(t)))
                                         finished.complete(Unit)
@@ -126,6 +168,10 @@ class DshServerBackend(
                         }
                     }
                 }
+            } catch (c: CancellationException) {
+                // 我们自己 cancel 的（超时 / 停止）：不是服务端错误，安静退出。
+                // 以前这里被 catch(Throwable) 接住，才有了「z was cancelled」。
+                throw c
             } catch (t: Throwable) {
                 scope.send(ChatEvent.Failure(toDshError(t)))
                 finished.complete(Unit)
@@ -134,10 +180,36 @@ class DshServerBackend(
             }
         }
 
-        // 一轮对话可能跑很久（工具调用、长文），但绝不该无限等：
-        // 手表上没有「停止」的话，卡死等于整个界面失效
-        withTimeoutOrNull(TURN_TIMEOUT_MS) { finished.await() }
+        // 看门狗：只盯「多久没有新事件」，长任务只要还在出字/跑工具就一直等
+        val watchdog = scope.launch {
+            while (isActive && !finished.isCompleted) {
+                delay(WATCHDOG_POLL_MS)
+                if (System.currentTimeMillis() - lastEventAt.get() >= IDLE_TIMEOUT_MS) {
+                    timedOut.set(true)
+                    finished.complete(Unit)
+                    return@launch
+                }
+            }
+        }
+
+        val bounded = withTimeoutOrNull(TURN_HARD_CAP_MS) { finished.await() } != null
+        watchdog.cancel()
         job.cancel()
+        if (!bounded) timedOut.set(true)
+
+        if (timedOut.get()) {
+            scope.send(
+                ChatEvent.Failure(
+                    DshError.Timeout(
+                        if (bounded) {
+                            "已经 ${IDLE_TIMEOUT_MS / 60_000} 分钟没有收到这台电脑的任何新内容，连接可能断开了"
+                        } else {
+                            "这一轮超过 ${TURN_HARD_CAP_MS / 60_000} 分钟还没结束"
+                        }
+                    )
+                )
+            )
+        }
     }
 
     // ---------------- 自检 / 诊断 ----------------
@@ -204,6 +276,8 @@ class DshServerBackend(
 
     private fun toDshError(t: Throwable): DshError = when (t) {
         is DshError -> t
+        // 取消不是故障，别落到 else 变成「服务端错误」
+        is CancellationException -> DshError.Canceled
         is DshWebError.Unauthorized -> DshError.Auth(t.describeForUser())
         is DshWebError.Http -> DshError.Http(t.code, t.body)
         is DshWebError.Protocol -> DshError.Parse(t.describeForUser())
@@ -214,7 +288,12 @@ class DshServerBackend(
     }
 
     companion object {
-        /** 一轮对话的上限。超过就当作卡住，把控制权还给用户 */
-        private const val TURN_TIMEOUT_MS = 300_000L
+        /** 连续这么久没收到任何事件，就当这条流已经死了 */
+        private const val IDLE_TIMEOUT_MS = 180_000L
+
+        /** 一轮的硬上限：防止远端一直发心跳、却永远不报回合结束 */
+        private const val TURN_HARD_CAP_MS = 30 * 60_000L
+
+        private const val WATCHDOG_POLL_MS = 5_000L
     }
 }

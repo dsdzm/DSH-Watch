@@ -50,6 +50,14 @@ class SshTunnel private constructor(
     /** 最近一次看到的指纹（首次连接时用于回写设置） */
     val fingerprint: String get() = session.hostKey?.key?.let { SshTunnel.fingerprintOf(it) }.orEmpty()
 
+    /**
+     * 这条 SSH 会话还活着吗。
+     *
+     * jsch 的 serverAlive 探活失败会把它置 false。以前上层把它写死成 true，
+     * 于是隧道断了界面仍显示「已连接」，消息发出去只能等超时。
+     */
+    val connected: Boolean get() = session.isConnected
+
     /** 跑一段脚本，返回 (exitCode, stdout)。stderr 混在 stdout 里 —— 脚本自己会打标记 */
     suspend fun exec(script: String, timeoutMs: Int = 30_000): ExecResult = withContext(Dispatchers.IO) {
         val channel = session.openChannel("exec") as ChannelExec
