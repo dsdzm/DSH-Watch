@@ -323,6 +323,7 @@ private fun FishWatchBody(
             else -> null
         },
         onBack = if (nav.canGoBack) ({ nav.pop() }) else null,
+        listState = listState,
         actions = {
             /*
              * 设置放顶栏，不再只藏在「更多」里。
@@ -680,6 +681,8 @@ private fun FishFrame(
     subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit,
     bottom: (@Composable () -> Unit)? = null,
+    /** 消息列表的 state：交给 M3eScaffold，时间文字与滚动指示器才会跟着滚 */
+    listState: androidx.wear.compose.foundation.lazy.TransformingLazyColumnState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (com.dshwatch.ui.theme.isM3eUi) {
@@ -705,6 +708,7 @@ private fun FishFrame(
             actions = actions,
             // 列表自己带左右内边距，骨架不再收一层
             horizontalInset = 0.dp,
+            listState = listState,
             bottomOverlay = bar != null,
             bottom = if (bar == null) {
                 null

@@ -74,6 +74,8 @@ fun M3eSettingsScreen(
         title = s.navSettings,
         onBack = { nav.pop() },
         horizontalInset = 0.dp,
+        // 把列表的 state 交给骨架：时间文字与滚动指示器才会跟着列表动
+        listState = listState,
     ) {
         M3eList(state = listState, modifier = Modifier.weight(1f)) {
             item(key = "__hdr_config__") { M3eSectionHeader("配置") }

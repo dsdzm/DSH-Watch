@@ -3,8 +3,10 @@ package com.dshwatch.ui.m3e
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -26,7 +31,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
@@ -63,6 +70,14 @@ internal val M3eTimeTextInset = 32.dp
  * 再叠一层就是 14dp，卡片会窄得像手机上的缩略图。
  */
 internal val M3ePageInset = 8.dp
+
+/**
+ * 给 [M3eEdgeButton] 让出的高度。
+ *
+ * 官方 EdgeButton 的可见高度约 56dp（`EdgeButtonDefaults` 的垂直 padding +
+ * 一行 20sp 标签），再留 4dp 缝隙，免得最后一张卡片贴着按钮的上沿。
+ */
+private val M3eEdgeButtonGap = 60.dp
 
 /**
  * M3E 的页面骨架（固定顶栏版）。
@@ -114,51 +129,76 @@ fun M3eScaffold(
     stackedBar: Boolean = false,
     /** 内容区横向内收。列表页传 0（列表自己带内边距），表单页用默认值。 */
     horizontalInset: Dp = M3ePageInset,
+    /**
+     * 这一页列表的 listState。
+     *
+     * 传了它，[ScreenScaffold] 才会把时间文字、滚动指示器与滚动进度绑定 ——
+     * 时间文字在上滑时淡出，右侧指示器跟着走。不传（表单页、空态）时
+     * 用一个永不滚动的占位 state，行为与旧版一致。
+     */
+    listState: TransformingLazyColumnState? = null,
+    /**
+     * 页面底部的边缘主操作（[M3eEdgeButton]）。
+     *
+     * 与 [bottom] 的区别：`bottom` 是页脚里的一条控件（输入框、多颗按钮），
+     * 有左右内边距；`edgeButton` 是**贴着屏幕底边**的单颗 CTA，两侧会被
+     * 圆屏裁掉一截，这是它的形态本身（官方 `ScreenScaffold.edgeButton` 同义）。
+     *
+     * 给了它以后，列表末尾需要自己留出一段空白（一个 `Spacer` 列表项），
+     * 否则最后一条内容会被按钮压住 —— 官方 `ScreenScaffold` 也是这样要求
+     * 调用方把 `contentPadding.bottom` 加上按钮高度。
+     */
+    edgeButton: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val bg = MaterialTheme.colorScheme.background
     /*
      * 圆屏的顶栏不能从屏幕顶边起算。
      *
-     * `AppScaffold` 也不知道这是个圆：它按矩形给出全宽，44dp 的返回键放在
+     * `ScreenScaffold` 也不知道这是个圆：它按矩形给出全宽，44dp 的返回键放在
      * x=8..52，而那一行的圆周只覆盖中间约 90dp 宽 —— 按钮一大半画在圆外，
      * 用户看到的是「返回键被切掉/被挡住」。
      *
      * 所以圆屏上按圆周几何把顶栏整体下移、左右收窄：起点取圆顶下方 0.072d
      * （和经典骨架 CircleScaffold 同一个位置），横向边距取顶栏中线那一行的
-     * 弦内余量。方屏（LocalCircle == null）保持原样。
+     * 弦内余量。方屏（LocalCircle == null）交给 Scaffold 的 contentPadding。
      */
     val circle = LocalCircle.current
-    /*
-     * 方屏上给时间文字让位的高度要跟着系统字号走。
-     *
-     * 32dp 是按 1.0 字号量出来的；用户把字号调到 1.15 / 1.3（老花眼很常见），
-     * Wear 的 TimeText 会等比变高，而它又是浮层、不参与布局 —— 结果就是
-     * 顶栏标题的上沿被时间文字盖掉一截，看着像"被切掉了"。
-     * 这里按 fontScale 放大，封顶 1.6 倍，再多就把一屏内容挤没了。
-     */
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-    val barGap: Dp = if (circle != null) {
-        (circle.top.value + circle.diameter.value * 0.072f).dp
-    } else {
-        (M3eTimeTextInset.value * fontScale.coerceIn(1f, 1.6f)).dp
-    }
-    val barInset: Dp = if (circle != null) {
+    /** 圆屏上的顶栏起点。方屏是 null —— 那种情况用官方的 contentPadding */
+    val circleGap: Dp? = circle?.let { (it.top.value + it.diameter.value * 0.072f).dp }
+    /*
+     * 方屏的兜底高度。
+     *
+     * `ScreenScaffold` 给的 `contentPadding.top` 已经包含时间文字，
+     * 但它是按默认字号算的；用户把字号调到 1.15 / 1.3（老花眼很常见）时
+     * TimeText 会等比变高，而它是浮层、不推内容 —— 顶栏标题的上沿就会被
+     * 盖掉一截，看着像「被切掉了」。所以取两者中较大的一个。
+     */
+    val minGap = (M3eTimeTextInset.value * fontScale.coerceIn(1f, 1.6f)).dp
+    val barInset: Dp = if (circle != null && circleGap != null) {
         // 顶栏中线：(起点 + 约半行高)。边长按这一行算，按钮才不会越界
-        (circle.insetAt(barGap.value + 22f) + 1f).dp
+        (circle.insetAt(circleGap.value + 22f) + 1f).dp
     } else {
         horizontalInset
     }
 
-    AppScaffold(
-        modifier = Modifier.fillMaxSize(),
-        timeText = { TimeText() },
-        containerColor = bg,
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 给浮层的时间文字让位。见 M3eTimeTextInset 的注释。
-            // 圆屏上这个距离由圆周几何决定，见上面的 barGap。
-            Spacer(Modifier.height(barGap))
+    val body: @Composable (PaddingValues) -> Unit = { padding ->
+        val gap = circleGap ?: maxOf(padding.calculateTopPadding(), minGap)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                /*
+                 * 有边缘按钮时把内容整体抬起来一条。
+                 *
+                 * EdgeButton 是画在内容之上的（官方槽位就是这么分的），
+                 * 不给它让位，列表最后一项 —— 通常是「导入」「重试」这类
+                 * 收尾操作 —— 会被压在按钮下面，用户滚到底也点不到。
+                 */
+                .padding(bottom = if (edgeButton != null) M3eEdgeButtonGap else 0.dp),
+        ) {
+            // 给浮层的时间文字让位。圆屏上这个距离由圆周几何决定。
+            Spacer(Modifier.height(gap))
 
             if (stackedBar) {
                 StackedBar(title = title, onBack = onBack, actions = actions)
@@ -234,6 +274,53 @@ fun M3eScaffold(
                     bottom()
                 }
             }
+        }
+    }
+
+    /*
+     * 每屏都走官方的 `ScreenScaffold`，而不是自己拿 `AppScaffold` 拼。
+     *
+     * 差别不在外观，在三件它替我们做的事：
+     * 1. **时间文字与滚动联动**：滚上去时 TimeText 会淡出，不再一直压在内容上；
+     * 2. **滚动指示器**：右侧那条细弧跟着列表走，长列表能看出自己在哪；
+     * 3. **边缘按钮的定位**：`edgeButton` 槽按屏幕底边算形状，比自己 align
+     *    到内容区底部更准（内容区底部不等于屏幕底边）。
+     *
+     * 传进去的必须是**列表自己的 state**，否则上面三件事都不跟手。
+     * 没有列表的页面（表单、空态）传 null，用一个静态 ScrollState 顶上 ——
+     * 它永远不滚，效果就是「时间文字常显」，与原来一致。
+     */
+    val edgeSlot: (@Composable BoxScope.() -> Unit) = { edgeButton?.invoke() }
+    val staticScroll: LazyListState = rememberLazyListState()
+
+    /*
+     * `AppScaffold` 是**根**，`ScreenScaffold` 是**每屏**，两者不能只留一个。
+     *
+     * - `AppScaffold` 负责真正画出时间文字，并持有 `ScaffoldState`；
+     * - `ScreenScaffold` 把这一屏的滚动状态交给那个 `ScaffoldState`，
+     *   时间文字才知道「现在滚到哪了」——上滑时淡出、停下时回来。
+     *
+     * 只留 `ScreenScaffold` 的话不会报错，但**时间文字会消失**：
+     * 它把内容登记给了一个没人绘制的空 state。反过来只留 `AppScaffold`
+     * 就是改造前的样子：文字永远压在内容上，没有指示器、没有边缘按钮定位。
+     */
+    AppScaffold(
+        modifier = Modifier.fillMaxSize(),
+        timeText = { TimeText() },
+        containerColor = bg,
+    ) {
+        if (listState != null) {
+            ScreenScaffold(
+                scrollState = listState,
+                edgeButton = edgeSlot,
+                modifier = Modifier.fillMaxSize(),
+            ) { padding -> body(padding) }
+        } else {
+            ScreenScaffold(
+                scrollState = staticScroll,
+                edgeButton = edgeSlot,
+                modifier = Modifier.fillMaxSize(),
+            ) { padding -> body(padding) }
         }
     }
 }

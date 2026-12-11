@@ -129,6 +129,69 @@ class M3ePageStructureTest {
     }
 
     /**
+     * 每一项都必须同时套「布局高度」与「绘制变换」。
+     *
+     * 官方规范把这两条写成硬规则：只做 `transformedHeight` 会产生**视觉重叠**
+     * （布局认为项变矮了，绘制却还按原尺寸画），只做绘制变换则滚动范围按原始
+     * 高度算、最后一项永远滚不到底。两者少任何一个都不报错，只是看起来"卡住"
+     * 或"重影"，所以用源码断言钉死。
+     */
+    @Test
+    fun `列表项同时套布局高度与绘制变换`() {
+        val body = code(src("M3eList.kt"))
+        assertThat(body).contains("transformedHeight(this, spec)")
+        assertThat(body).contains("applyContainerTransformation(scrollProgress)")
+        // 变换要由统一的 scope 套，页面不必各写一遍（漏一处就是一处重叠）
+        assertThat(body).contains("class M3eListScope")
+    }
+
+    /**
+     * 表冠必须接上。
+     *
+     * `TransformingLazyColumn` 不会自动接表冠。不传 `rotaryScrollableBehavior`
+     * 的后果是：滑屏幕能滚、转表冠毫无反应 —— 手表上少了一半操作方式，
+     * 而且完全没有报错。
+     */
+    @Test
+    fun `列表接上表冠`() {
+        val body = code(src("M3eList.kt"))
+        assertThat(body).contains("RotaryScrollableDefaults.behavior(state)")
+        assertThat(body).contains("rotaryScrollableBehavior = rotary")
+    }
+
+    /**
+     * 骨架必须是官方的 `AppScaffold` + `ScreenScaffold` 两层，并且接收列表的 state。
+     *
+     * `AppScaffold` 负责画时间文字、持有 `ScaffoldState`；`ScreenScaffold` 把这一屏的
+     * 滚动状态交给它。少一层都不报错，但效果会缺：
+     * - 只留 `AppScaffold`：时间文字永远压在内容上，没有指示器、没有边缘按钮定位；
+     * - 只留 `ScreenScaffold`：内容登记给了一个没人绘制的空 state，**时间文字会消失**。
+     */
+    @Test
+    fun `骨架走官方 AppScaffold 加 ScreenScaffold 两层`() {
+        val body = code(File("src/main/java/com/dshwatch/ui/m3e/M3eScaffold.kt").readText())
+        assertThat(body).contains("AppScaffold(")
+        assertThat(body).contains("ScreenScaffold(")
+        assertThat(body).contains("listState: TransformingLazyColumnState?")
+    }
+
+    /**
+     * 主操作走 `EdgeButton`，而且必须是一个独立的槽。
+     *
+     * 圆屏底部那一行只有中间一小段够宽：把 CTA 塞进列表最后一项，滚到底时
+     * 按钮落在圆周上，看着 200dp 宽、实际只有中间几十 dp 能按中。
+     */
+    @Test
+    fun `边缘主操作走 EdgeButton`() {
+        val controls = code(File("src/main/java/com/dshwatch/ui/m3e/M3eControls.kt").readText())
+        assertThat(controls).contains("fun M3eEdgeButton(")
+        assertThat(controls).contains("EdgeButton(")
+
+        val scaffold = code(File("src/main/java/com/dshwatch/ui/m3e/M3eScaffold.kt").readText())
+        assertThat(scaffold).contains("edgeButton")
+    }
+
+    /**
      * 顶栏与内容之间必须给时间文字让位，而且不能再去读用户的圆角内收。
      *
      * 时间文字是 `AppScaffold` 画的浮层，不参与布局 —— 不让位就会被压住。

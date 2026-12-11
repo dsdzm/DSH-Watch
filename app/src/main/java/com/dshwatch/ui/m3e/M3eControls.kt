@@ -39,6 +39,8 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.EdgeButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
@@ -388,6 +390,55 @@ fun M3eChip(
 }
 
 /**
+ * 页面底部的「边缘按钮」（EdgeButton）。
+ *
+ * ## 为什么不是把主按钮塞在列表最后一项
+ *
+ * 圆屏的底部弧线只有中间一小段够宽。列表的最后一项滚到底时正落在**圆周上**，
+ * 那一行的可点宽度只剩中间几十 dp —— 按钮看起来有 200dp 宽，实际能按中的
+ * 只有中间那一块。这就是官方把 EdgeButton 单独做在页面底边的原因：
+ * 它沿着底部弧线展开，把整条边都变成命中区。
+ *
+ * ## 什么时候用它
+ *
+ * 一屏只有**一个**主操作时（开始新对话、重试、继续）。两个以上的动作
+ * 用 [M3eButtonRow]，不要并排两颗 EdgeButton —— 底部弧线放不下，
+ * 两侧会被切掉。
+ *
+ * 它必须放在 [M3eScaffold] 的 `edgeButton` 槽里，不能作为列表项：
+ * `TransformingLazyColumn` 会给列表项套鱼眼变换，按钮会跟着缩小、变形。
+ */
+@Composable
+fun M3eEdgeButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    EdgeButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(EdgeButtonDefaults.MediumIconSize),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            text = text,
+            style = W3.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
  * 主按钮。
  *
  * ## 尺寸是查出来的，不是估的
@@ -413,8 +464,7 @@ fun M3ePrimaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     onClick: () -> Unit,
-) {
-    Button(
+) {    Button(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()

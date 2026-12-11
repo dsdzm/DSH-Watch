@@ -100,6 +100,7 @@ fun M3eUsageScreen(
         title = s.usageTitle,
         onBack = { nav.pop() },
         horizontalInset = 0.dp,
+        listState = listState,
     ) {
         M3eList(state = listState, modifier = Modifier.weight(1f)) {
             /*

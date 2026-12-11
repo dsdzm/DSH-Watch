@@ -50,6 +50,7 @@ import com.dshwatch.ui.m3e.M3eConfirmDialog
 import com.dshwatch.ui.m3e.M3eDialog
 import com.dshwatch.ui.m3e.M3eDialogAction
 import com.dshwatch.ui.m3e.M3eDialogRow
+import com.dshwatch.ui.m3e.M3eEdgeButton
 import com.dshwatch.ui.m3e.M3eEmptyState
 import com.dshwatch.ui.m3e.M3eGhostButton
 import com.dshwatch.ui.m3e.M3eIconTap
@@ -130,11 +131,41 @@ fun M3eSessionsScreen(
         }
     }
 
+    /*
+     * 空态的主操作走 `EdgeButton`（官方 CTA 形态）。
+     *
+     * 顶栏那颗 + 也在，但空屏上用户的处境是「什么都没有，从哪开始」——
+     * 底边那颗沿圆屏弧线展开的按钮，是这一屏唯一该被一眼看到的东西。
+     * 有会话之后它就撤掉，不和列表抢底部空间。
+     *
+     * lambda 必须先落到带 `@Composable` 的局部类型：直接写
+     * `if (...) { { ... } } else null` 会被推断成普通 `() -> Unit`，
+     * 编译器随后报「不能在非 composable 上下文调用」（养鱼页踩过同一个坑）。
+     */
+    val emptyCta: (@Composable () -> Unit)? = if (!filtered && conversations.isEmpty()) {
+        {
+            M3eEdgeButton(
+                text = s.newChat,
+                icon = Icons.Filled.Add,
+                onClick = {
+                    scope.launch {
+                        container.engine.newConversation(container.settings.value)
+                        nav.toChat()
+                    }
+                },
+            )
+        }
+    } else {
+        null
+    }
+
     M3eScaffold(
         title = if (filtered && cardTitle.isNotBlank()) cardTitle else s.sessionsTitle,
         onBack = { nav.pop() },
         // 列表自己带横向内边距（TransformingLazyColumn 的 6dp），骨架不再叠加
         horizontalInset = 0.dp,
+        listState = listState,
+        edgeButton = emptyCta,
         actions = {
             if (selecting) {
                 M3eIconTap(icon = Icons.Filled.Done, contentDescription = "完成", onClick = {

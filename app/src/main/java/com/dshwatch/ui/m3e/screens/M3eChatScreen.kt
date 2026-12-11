@@ -227,6 +227,8 @@ fun M3eChatScreen(
         title = if (messages.isEmpty()) "" else conversation?.displayTitle ?: s.appName,
         stackedBar = true,
         onBack = null,
+        // 列表 state 交给骨架：时间文字随上滑淡出、右侧指示器跟着走
+        listState = listState,
         actions = {
             val dense = LocalDeviceRound()
             val diameter = if (dense) 36.dp else 44.dp
