@@ -5,6 +5,7 @@ import com.dshwatch.domain.model.ChatTurn
 import com.dshwatch.domain.model.Provider
 import com.dshwatch.domain.model.ReasoningEffort
 import com.dshwatch.domain.model.TokenUsage
+import com.dshwatch.net.HtmlText
 import com.dshwatch.net.Http
 import com.dshwatch.net.SseReader
 import com.dshwatch.net.model.OaiModelList
@@ -78,10 +79,12 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
             return@flow
         }
 
-        val endpoint = OpenAiCompatBackend.endpointOf(request.baseUrl, "responses")
+        var endpoint = OpenAiCompatBackend.endpointOf(request.baseUrl, "responses")
         val dropped = LinkedHashSet<String>()
         var streaming = request.stream
         var attempts = 0
+        // 地址少写 /v1 时站点回的是首页网页，不是 404，理由见 ApiHttp.fetchWithVersionFallback
+        var versionRetried = false
 
         while (true) {
             val client = if (request.brief) Http.brief else Http.client
@@ -93,6 +96,7 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
             val cancel = currentCoroutineContext()[kotlinx.coroutines.Job]
                 ?.invokeOnCompletion { runCatching { call.cancel() } }
             var nextDrop: String? = null
+            var retryVersioned: String? = null
             try {
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) {
@@ -104,8 +108,20 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
                         }
                         nextDrop = drop
                     } else {
-                        if (streaming) emitStreaming(resp) else emitWhole(resp)
-                        return@flow
+                        if (ApiHttp.looksLikeHtml(resp)) {
+                            val page = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+                            val alt = if (versionRetried) null
+                            else OpenAiCompatBackend.altWithV1(request.baseUrl, "responses")
+                            if (alt == null) {
+                                emit(ChatEvent.Failure(DshError.NotApi(endpoint, page)))
+                                return@flow
+                            }
+                            versionRetried = true
+                            retryVersioned = alt
+                        } else {
+                            if (streaming) emitStreaming(resp) else emitWhole(resp, endpoint)
+                            return@flow
+                        }
                     }
                 }
             } catch (io: IOException) {
@@ -119,6 +135,12 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
                 activeCall = null
             }
 
+            val versioned = retryVersioned
+            if (versioned != null) {
+                Logx.w(TAG, "地址返回网页，按 /v1 前缀重试：$versioned")
+                endpoint = versioned
+                continue
+            }
             val drop = nextDrop ?: return@flow
             attempts++
             if (attempts > 3) {
@@ -141,14 +163,10 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
         payload: String,
         streaming: Boolean,
     ): Request {
-        val builder = Request.Builder()
-            .url(endpoint)
-            .apply {
-                authHeader(r.apiKey, r.accountAuth)
-                OpencodeSession.userAgent(ClientUa.of(r.provider), endpoint)?.let {
-                    header("User-Agent", it)
-                }
-            }
+        val builder = Request.Builder().url(endpoint)
+        builder.authHeader(r.apiKey, r.accountAuth)
+        // 与 Chat Completions 同一个入口：两套协议带出去的标识必须一致
+        ClientUa.applyTo(builder, r.provider, endpoint, r.sessionKey)
         OpencodeSession.apply(builder, endpoint, r.sessionKey)
         return builder
             .header("Accept", if (streaming) "text/event-stream" else "application/json")
@@ -347,8 +365,10 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
         emit(ChatEvent.Completed)
     }
 
-    private suspend fun FlowCollector<ChatEvent>.emitWhole(resp: Response) {
+    private suspend fun FlowCollector<ChatEvent>.emitWhole(resp: Response, endpoint: String) {
         val text = resp.body?.string().orEmpty()
+        // content-type 常常是 text/plain，按内容再兜一次
+        if (HtmlText.isHtml("", text)) throw DshError.NotApi(endpoint, text)
         val root = runCatching { json.parseToJsonElement(text).jsonObject }
             .getOrElse { throw DshError.Parse("非 JSON 响应：${text.take(200)}") }
         (root["error"] as? JsonObject)?.let {
@@ -400,12 +420,10 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
         apiKey: String,
         serverToken: String,
     ): List<String> {
-        val (code, body) = rawGet(
-            OpenAiCompatBackend.endpointOf(provider.normalizedBaseUrl(), "models"),
-            apiKey,
-            provider.accountAuth,
-            ClientUa.of(provider),
-        )
+        val (code, body) = ApiHttp.fetchWithVersionFallback(
+            provider.normalizedBaseUrl(),
+            "models",
+        ) { url -> ApiHttp.get(url, apiKey, provider) }
         if (code !in 200..299) throw httpFailure(code, body)
         val list = runCatching { json.decodeFromString(OaiModelList.serializer(), body) }
             .getOrElse { throw DshError.Parse("模型列表无法解析：${body.take(160)}") }
@@ -447,7 +465,9 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
         if (base.isBlank() || apiKey.isBlank()) return steps
 
         steps += runStep(OpenAiCompatBackend.STEP_MODELS) {
-            val (code, body) = rawGet(OpenAiCompatBackend.endpointOf(base, "models"), apiKey, provider.accountAuth, ClientUa.of(provider))
+            val (code, body) = ApiHttp.fetchWithVersionFallback(base, "models") { url ->
+                ApiHttp.get(url, apiKey, provider)
+            }
             if (code !in 200..299) throw httpFailure(code, body)
             val list = runCatching { json.decodeFromString(OaiModelList.serializer(), body) }
                 .getOrElse { throw DshError.Parse("返回的不是模型列表：${body.take(160)}") }
@@ -474,13 +494,9 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
                 usageInStream = false,
             )
             val payload = buildResponsesBody(probe, streaming = false)
-            val (code, body) = rawPost(
-                OpenAiCompatBackend.endpointOf(base, "responses"),
-                apiKey,
-                payload,
-                provider.accountAuth,
-                ClientUa.of(provider),
-            )
+            val (code, body) = ApiHttp.fetchWithVersionFallback(base, "responses") { url ->
+                ApiHttp.post(url, apiKey, provider, payload, "application/json")
+            }
             if (code !in 200..299) throw httpFailure(code, body)
             val root = runCatching { json.parseToJsonElement(body).jsonObject }
                 .getOrElse { throw DshError.Parse("返回的不是对话结果：${body.take(200)}") }
@@ -546,44 +562,6 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
             val e = DshError.from(t)
             DiagStep(name, false, e.describeForUser(), System.currentTimeMillis() - t0)
         }
-    }
-
-    private suspend fun rawGet(
-        url: String,
-        apiKey: String,
-        accountAuth: Boolean = false,
-        ua: String? = null,
-    ): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val builder = Request.Builder()
-            .url(url)
-            .apply {
-                authHeader(apiKey, accountAuth)
-                OpencodeSession.userAgent(ua, url)?.let { header("User-Agent", it) }
-            }
-        OpencodeSession.apply(builder, url, OpencodeSession.FALLBACK)
-        val req = builder.header("Accept", "application/json").get().build()
-        Http.client.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() }
-    }
-
-    private suspend fun rawPost(
-        url: String,
-        apiKey: String,
-        body: String,
-        accountAuth: Boolean = false,
-        ua: String? = null,
-    ): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val builder = Request.Builder()
-            .url(url)
-            .apply {
-                authHeader(apiKey, accountAuth)
-                OpencodeSession.userAgent(ua, url)?.let { header("User-Agent", it) }
-            }
-        OpencodeSession.apply(builder, url, OpencodeSession.FALLBACK)
-        val req = builder
-            .header("Accept", "application/json")
-            .post(body.toRequestBody(Http.JSON_MEDIA))
-            .build()
-        Http.client.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() }
     }
 
     /**

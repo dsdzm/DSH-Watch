@@ -30,19 +30,26 @@ enum class ProviderType {
 enum class WireApi { CHAT, RESPONSES }
 
 /**
- * 请求头里的 `User-Agent` 用哪一个。
+ * 以哪个客户端的身份发请求。
  *
- * 起因是不少中转站按 UA 做准入：`okhttp/4.x` 会被当成脚本直接 429 或 403，
+ * 起因是不少中转站按「客户端」做准入：`okhttp/4.x` 会被当成脚本直接 429 或 403，
  * 而声明成编程客户端就放行。这是**供应商级**设置而不是全局：
- * 同一个 App 可能一边连官方（无所谓）、一边连挑 UA 的中转站。
+ * 同一个 App 可能一边连官方（无所谓）、一边连挑客户端的中转站。
  *
- * 默认 [DEFAULT]：不额外设置，沿用 OkHttp 自带值。老配置没有这个字段时必须落在这里，
- * 否则升级后所有存量供应商的 UA 会突然变掉，出问题时很难联想到是这次升级。
+ * 注意它不只是 `User-Agent`：每一档都带自己的配套头，
+ * 例如 Codex 的 `originator`、DSH 的 `x-deepseek-harness-session-id`。
+ * 只改 UA 是这类设置最容易犯的错 —— 值对上了，网关还是不认。
+ * 具体取值见 `net/backend/ClientUa.kt`。
+ *
+ * 默认 [DEFAULT]：什么都不加，沿用 OkHttp 自带值。老配置没有这个字段时必须落在这里，
+ * 否则升级后所有存量供应商的标识会突然变掉，出问题时很难联想到是这次升级。
  */
 @Serializable
 enum class UserAgentMode {
     DEFAULT,
     DSH,
+    /** Codex CLI：`codex_cli_rs/…` + `originator: codex_cli_rs` */
+    CODEX,
     CUSTOM,
 }
 

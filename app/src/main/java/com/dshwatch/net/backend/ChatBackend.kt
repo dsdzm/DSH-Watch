@@ -126,6 +126,25 @@ sealed class DshError(message: String, val hint: String? = null) : Exception(mes
     class Parse(val detail: String) : DshError("响应解析失败", detail)
 
     /**
+     * 那个地址回的是**网页**，不是接口。
+     *
+     * 网关对不认识的路径通常不回 404，而是 200 + 自己那张前端页面：
+     * `POST https://站点/chat/completions` 命中的是首页，回来一坨
+     * `<!DOCTYPE html><html class="chatgpt-theme" …>`。以前这坨东西被当成
+     * 「JSON 解析失败」，界面上是一屏 HTML 标签 —— 用户只能读到「响应格式异常」，
+     * 完全看不出是地址少了一段（Base URL 没写到 `/v1`）。
+     *
+     * 单独一个类型是因为它可诊断、可自救：带上真正请求的 URL，
+     * 并把网页标题摘出来，让人一眼认出「这是站点首页」。
+     */
+    class NotApi(val url: String, val page: String) : DshError(
+        "回的是网页，不是对话结果\n请求：$url" +
+            pageTitle(page).let { if (it.isBlank()) "" else "\n网页标题：$it" },
+        "Base URL 要填到接口前缀（多数以 /v1 结尾），不是站点首页。" +
+            "如果这个站点只提供 Responses 接口，把上面的「协议」切成 Responses 再试",
+    )
+
+    /**
      * 请求成功了、模型也说话了，但**没有正文**。
      *
      * 典型是思考型模型把小额度全花在思维链上（`finish_reason=length`），
@@ -173,6 +192,7 @@ sealed class DshError(message: String, val hint: String? = null) : Exception(mes
             is BadConfig -> "配置有误"
             is Server -> "服务端错误"
             is Parse -> "响应格式异常"
+            is NotApi -> "地址不是接口"
             is Blank -> "模型没有给出正文"
             is Timeout -> "等待超时"
             Canceled -> "已停止"
@@ -241,6 +261,19 @@ internal fun Role.wireName(): String = when (this) {
     Role.USER -> "user"
     Role.ASSISTANT -> "assistant"
 }
+
+/**
+ * 从网页里摘 `<title>`。
+ *
+ * 只为了让人一眼认出「这确实是那个站点的首页」，所以极其宽松：
+ * 摘不到就返回空串，绝不为了一行标题去引 HTML 解析器。
+ */
+private fun pageTitle(html: String): String =
+    Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        .find(html)?.groupValues?.getOrNull(1)
+        ?.trim()
+        ?.take(60)
+        .orEmpty()
 
 private fun httpHint(code: Int, body: String): String {
     val trimmed = body.trim().take(300)

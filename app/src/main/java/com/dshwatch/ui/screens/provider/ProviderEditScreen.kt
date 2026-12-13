@@ -370,17 +370,19 @@ fun ProviderEditScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             SegmentedRow(
-                                options = listOf(s.uaDefault, s.uaDsh, s.uaCustom),
+                                options = listOf(s.uaDefault, s.uaDsh, s.uaCodex, s.uaCustom),
                                 selectedIndex = when (draft.uaMode) {
                                     UserAgentMode.DEFAULT -> 0
                                     UserAgentMode.DSH -> 1
-                                    UserAgentMode.CUSTOM -> 2
+                                    UserAgentMode.CODEX -> 2
+                                    UserAgentMode.CUSTOM -> 3
                                 },
                                 onSelect = { index ->
                                     draft = draft.copy(
                                         uaMode = when (index) {
                                             1 -> UserAgentMode.DSH
-                                            2 -> UserAgentMode.CUSTOM
+                                            2 -> UserAgentMode.CODEX
+                                            3 -> UserAgentMode.CUSTOM
                                             else -> UserAgentMode.DEFAULT
                                         },
                                     )
@@ -399,6 +401,7 @@ fun ProviderEditScreen(
                             Text(
                                 text = when (draft.uaMode) {
                                     UserAgentMode.DSH -> s.uaDshHint
+                                    UserAgentMode.CODEX -> s.uaCodexHint
                                     UserAgentMode.CUSTOM -> s.uaCustomHint
                                     else -> s.uaDefaultHint
                                 },

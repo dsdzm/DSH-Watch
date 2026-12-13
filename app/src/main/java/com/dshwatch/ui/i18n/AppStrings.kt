@@ -326,9 +326,11 @@ interface AppStrings {
     val uaTitle: String
     val uaDefault: String
     val uaDsh: String
+    val uaCodex: String
     val uaCustom: String
     val uaDefaultHint: String
     val uaDshHint: String
+    val uaCodexHint: String
     val uaCustomHint: String
     val uaCustomLabel: String
     val baseUrl: String
@@ -952,10 +954,12 @@ object Zh : AppStrings {
     override val uaTitle = "客户端标识"
     override val uaDefault = "默认"
     override val uaDsh = "DSH"
+    override val uaCodex = "Codex"
     override val uaCustom = "自定义"
     override val uaDefaultHint = "沿用请求库自带标识（okhttp），官方端点无需修改"
-    override val uaDshHint = "声明为 DSH 客户端；部分站点按标识放行编程客户端"
-    override val uaCustomHint = "填站点认可的标识，如 claude-cli/1.0.0"
+    override val uaDshHint = "声明为 DeepSeek Harness：UA 带 dsh-profile，并按会话带 x-deepseek-harness-session-id"
+    override val uaCodexHint = "声明为 Codex CLI：codex_cli_rs 的 UA 加 originator 头，只放行编程客户端的网关用这档"
+    override val uaCustomHint = "只改 UA，不带配套头；填站点认可的标识，如 claude-cli/1.0.0"
     override val uaCustomLabel = "User-Agent"
     override val baseUrl = "接口地址"
     override val baseUrlHint = "如 https://api.deepseek.com/v1"
@@ -1644,10 +1648,12 @@ object En : AppStrings {
     override val uaTitle = "Client identity"
     override val uaDefault = "Default"
     override val uaDsh = "DSH"
+    override val uaCodex = "Codex"
     override val uaCustom = "Custom"
     override val uaDefaultHint = "Use the HTTP library's own identity (okhttp); official endpoints need no change"
-    override val uaDshHint = "Declare this as a DSH client; some gateways only allow coding clients"
-    override val uaCustomHint = "A string your gateway accepts, e.g. claude-cli/1.0.0"
+    override val uaDshHint = "Claim DeepSeek Harness: dsh-profile UA plus a per-session x-deepseek-harness-session-id"
+    override val uaCodexHint = "Claim Codex CLI: codex_cli_rs UA plus the originator header"
+    override val uaCustomHint = "Changes the User-Agent only; use what your gateway accepts, e.g. claude-cli/1.0.0"
     override val uaCustomLabel = "User-Agent"
     override val baseUrl = "Base URL"
     override val baseUrlHint = "e.g. https://api.deepseek.com/v1"

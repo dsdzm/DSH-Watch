@@ -1,6 +1,7 @@
 package com.dshwatch.net.backend
 
 import com.dshwatch.core.Logx
+import com.dshwatch.net.HtmlText
 import com.dshwatch.net.Http
 import com.dshwatch.net.SseReader
 import com.dshwatch.net.model.OaiChunk
@@ -68,11 +69,21 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
             return@flow
         }
 
-        val endpoint = endpointOf(request.baseUrl, "chat/completions")
+        val path = "chat/completions"
+        var endpoint = endpointOf(request.baseUrl, path)
         var withUsage = request.usageInStream && request.stream
         var withReasoning = request.echoReasoning
         var usageRetried = false
         var reasoningRetried = false
+        /*
+         * 「地址少写一段」只补一次。
+         *
+         * 站点对认不出的路径普遍回 200 + 首页网页（不是 404），于是 Base URL 写成
+         * `https://站点` 而不是 `https://站点/v1` 时，拿到的是 HTML。与其直接报
+         * 「响应格式异常」让用户对着 HTML 猜，不如按最常见的约定补 `/v1` 再发一次 ——
+         * 成功了就当成通了，两次都是网页才报「地址不是接口」。
+         */
+        var versionRetried = false
 
         while (true) {
             val client = if (request.brief) Http.brief else Http.client
@@ -94,6 +105,7 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
                 ?.invokeOnCompletion { runCatching { call.cancel() } }
             var retryWithoutUsage = false
             var retryWithReasoning = false
+            var retryVersioned: String? = null
             try {
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) {
@@ -124,8 +136,19 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
                             }
                         }
                     } else {
-                        if (request.stream) emitStreaming(resp) else emitWhole(resp)
-                        return@flow
+                        if (ApiHttp.looksLikeHtml(resp)) {
+                            val page = runCatching { resp.body?.string() }.getOrNull().orEmpty()
+                            val alt = if (versionRetried) null else altWithV1(request.baseUrl, path)
+                            if (alt == null) {
+                                emit(ChatEvent.Failure(DshError.NotApi(endpoint, page)))
+                                return@flow
+                            }
+                            versionRetried = true
+                            retryVersioned = alt
+                        } else {
+                            if (request.stream) emitStreaming(resp) else emitWhole(resp, endpoint)
+                            return@flow
+                        }
                     }
                 }
             } catch (io: IOException) {
@@ -151,6 +174,11 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
                     withReasoning = true
                 }
 
+                retryVersioned != null -> {
+                    Logx.w(TAG, "地址返回网页，按 /v1 前缀重试：$retryVersioned")
+                    endpoint = retryVersioned!!
+                }
+
                 else -> return@flow
             }
         }
@@ -164,7 +192,10 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         // 复用 rawGet：它内部已经切到 Dispatchers.IO。
         // 这里原来是裸的 call.execute()，而「供应商」页是从 Main dispatcher 调它的，
         // 真机上的表现就是「拉取失败: NetworkOnMainThreadException」。
-        val (code, body) = rawGet(endpointOf(provider.normalizedBaseUrl(), "models"), apiKey, provider.accountAuth, ClientUa.of(provider))
+        val base = provider.normalizedBaseUrl()
+        val (code, body) = ApiHttp.fetchWithVersionFallback(base, "models") { url ->
+            ApiHttp.get(url, apiKey, provider)
+        }
         if (code !in 200..299) throw DshError.Http(code, body)
         val list = runCatching { json.decodeFromString(OaiModelList.serializer(), body) }
             .getOrElse { throw DshError.Parse("模型列表无法解析：${body.take(160)}") }
@@ -229,7 +260,9 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
 
         // 2) GET /models
         steps += runStep(STEP_MODELS) {
-            val (code, body) = rawGet(endpointOf(base, "models"), apiKey, provider.accountAuth, ClientUa.of(provider))
+            val (code, body) = ApiHttp.fetchWithVersionFallback(base, "models") { url ->
+                ApiHttp.get(url, apiKey, provider)
+            }
             if (code !in 200..299) throw DshError.Http(code, body)
             val list = runCatching { json.decodeFromString(OaiModelList.serializer(), body) }
                 .getOrElse { throw DshError.Parse("返回的不是模型列表：${body.take(160)}") }
@@ -256,14 +289,15 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
                 reasoningEffort = ReasoningEffort.DEFAULT,
                 withUsage = false,
             )
-            val (code, body) = rawPost(
-                url = endpointOf(base, "chat/completions"),
-                apiKey = apiKey,
-                body = payload,
-                accept = "application/json",
-                accountAuth = provider.accountAuth,
-                ua = ClientUa.of(provider),
-            )
+            val (code, body) = ApiHttp.fetchWithVersionFallback(base, "chat/completions") { url ->
+                ApiHttp.post(
+                    url = url,
+                    apiKey = apiKey,
+                    body = payload,
+                    accept = "application/json",
+                    provider = provider,
+                )
+            }
             if (code !in 200..299) throw DshError.Http(code, body)
             val chunk = runCatching { json.decodeFromString(OaiChunk.serializer(), body) }
                 .getOrElse { throw DshError.Parse("返回的不是对话结果：${body.take(200)}") }
@@ -331,53 +365,6 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         }
     }
 
-    private suspend fun rawGet(
-        url: String,
-        apiKey: String,
-        accountAuth: Boolean = false,
-        ua: String? = null,
-    ): Pair<Int, String> =
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
-            val builder = Request.Builder()
-                .url(url)
-                .apply {
-                    authHeader(apiKey, accountAuth)
-                    OpencodeSession.userAgent(ua, url)?.let { header("User-Agent", it) }
-                }
-            OpencodeSession.apply(builder, url, OpencodeSession.FALLBACK)
-            val req = builder
-                .header("Accept", "application/json")
-                .get()
-                .build()
-            Http.client.newCall(req).execute().use { r ->
-                r.code to r.body?.string().orEmpty()
-            }
-        }
-
-    private suspend fun rawPost(
-        url: String,
-        apiKey: String,
-        body: String,
-        accept: String,
-        accountAuth: Boolean = false,
-        ua: String? = null,
-    ): Pair<Int, String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        val builder = Request.Builder()
-            .url(url)
-            .apply {
-                authHeader(apiKey, accountAuth)
-                OpencodeSession.userAgent(ua, url)?.let { header("User-Agent", it) }
-            }
-        OpencodeSession.apply(builder, url, OpencodeSession.FALLBACK)
-        val req = builder
-            .header("Accept", accept)
-            .post(body.toRequestBody(Http.JSON_MEDIA))
-            .build()
-        Http.client.newCall(req).execute().use { r ->
-            r.code to r.body?.string().orEmpty()
-        }
-    }
-
     // ------------------------------------------------------------------
 
     private suspend fun FlowCollector<ChatEvent>.emitStreaming(resp: Response) {
@@ -437,8 +424,10 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         emit(ChatEvent.Completed)
     }
 
-    private suspend fun FlowCollector<ChatEvent>.emitWhole(resp: Response) {
+    private suspend fun FlowCollector<ChatEvent>.emitWhole(resp: Response, endpoint: String) {
         val text = resp.body?.string().orEmpty()
+        // 有些网关把首页以 text/plain 回，content-type 判不出来，这里按内容再兜一次
+        if (HtmlText.isHtml("", text)) throw DshError.NotApi(endpoint, text)
         val chunk = runCatching { json.decodeFromString(OaiChunk.serializer(), text) }
             .getOrElse { throw DshError.Parse("非 JSON 响应：${text.take(200)}") }
         chunk.error?.let { throw DshError.Server(it.message ?: "未知错误") }
@@ -476,14 +465,9 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
             withTitle = r.titleRequested,
             withReasoning = withReasoning,
         )
-        val builder = Request.Builder()
-            .url(endpoint)
-            .apply {
-                authHeader(r.apiKey, r.accountAuth)
-                OpencodeSession.userAgent(ClientUa.of(r.provider), endpoint)?.let {
-                    header("User-Agent", it)
-                }
-            }
+        val builder = Request.Builder().url(endpoint)
+        builder.authHeader(r.apiKey, r.accountAuth)
+        ClientUa.applyTo(builder, r.provider, endpoint, r.sessionKey)
         OpencodeSession.apply(builder, endpoint, r.sessionKey)
         return builder
             .header("Accept", if (r.stream) "text/event-stream" else "application/json")
@@ -652,6 +636,31 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         fun endpointOf(baseUrl: String, path: String): String {
             val base = baseUrl.trim().trimEnd('/')
             return "$base/$path"
+        }
+
+        /**
+         * 这个响应是网页吗。
+         *
+         * 只看 content-type：网关把自己首页丢回来时一定是 `text/html`，
+         * 而正常的 SSE（`text/event-stream`）和 JSON 都不会。流式响应不能读 body，
+         * 所以这里不靠内容判断，内容判断留给读得到 body 的路径（见 emitWhole）。
+         */
+        fun looksLikeHtml(resp: Response): Boolean =
+            resp.header("Content-Type")?.contains("html", ignoreCase = true) == true
+
+        private val VERSION_SEGMENT = Regex("^v\\d+$", RegexOption.IGNORE_CASE)
+
+        /**
+         * 「地址可能少了一段版本前缀」时给出备选地址，已是版本化地址则返回 null。
+         *
+         * 判据只看路径里有没有 `v1` / `v4` 这种段：有就说明用户已经写到接口级，
+         * 再补一层只会得到 `/v1/v1/chat/completions`（那才是真的 404）。
+         */
+        fun altWithV1(baseUrl: String, path: String): String? {
+            val base = baseUrl.trim().trimEnd('/')
+            val segments = base.substringAfter("://").split('/').drop(1)
+            if (segments.any { VERSION_SEGMENT.matches(it) }) return null
+            return "$base/v1/$path"
         }
     }
 }
