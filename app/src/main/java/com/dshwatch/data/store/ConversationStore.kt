@@ -13,6 +13,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
 
 @Serializable
@@ -123,7 +125,7 @@ class ConversationStore(
         mutex.withLock {
             val f = file(id)
             if (!f.exists()) return@withLock null
-            runCatching { json.decodeFromString(StoredConversation.serializer(), f.readText()) }
+            runCatching { readConversation(f) }
                 .getOrElse {
                     Logx.e("ConvStore", "会话 $id 解析失败", it)
                     null
@@ -137,13 +139,8 @@ class ConversationStore(
                 messageCount = conv.messages.size,
                 updatedAt = if (conv.meta.updatedAt == 0L) System.currentTimeMillis() else conv.meta.updatedAt,
             )
-            val trimmed = conv.copy(
-                meta = meta,
-                messages = if (conv.messages.size > MAX_MESSAGES_PER_CONVERSATION) {
-                    conv.messages.takeLast(MAX_MESSAGES_PER_CONVERSATION)
-                } else conv.messages,
-            )
-            writeAtomic(file(conv.meta.id), json.encodeToString(StoredConversation.serializer(), trimmed))
+            // 窗口限制只用于渲染和模型上下文。导出会重新读盘，必须保存完整历史。
+            if (!writeConversation(file(meta.id), conv.copy(meta = meta))) return@withLock
             val idx = readIndexLocked()
             val pos = idx.indexOfFirst { it.id == meta.id }
             if (pos >= 0) idx[pos] = meta else idx.add(meta)
@@ -169,14 +166,8 @@ class ConversationStore(
             val stored = file(id)
             if (stored.exists()) {
                 runCatching {
-                    val sc = json.decodeFromString(StoredConversation.serializer(), stored.readText())
-                    writeAtomic(
-                        stored,
-                        json.encodeToString(
-                            StoredConversation.serializer(),
-                            sc.copy(meta = sc.meta.copy(title = title))
-                        )
-                    )
+                    val sc = readConversation(stored)
+                    writeConversation(stored, sc.copy(meta = sc.meta.copy(title = title)))
                 }
             }
         }
@@ -195,14 +186,8 @@ class ConversationStore(
                 val stored = file(id)
                 if (stored.exists()) {
                     runCatching {
-                        val sc = json.decodeFromString(StoredConversation.serializer(), stored.readText())
-                        writeAtomic(
-                            stored,
-                            json.encodeToString(
-                                StoredConversation.serializer(),
-                                sc.copy(meta = updated.copy(messageCount = sc.messages.size)),
-                            ),
-                        )
+                        val sc = readConversation(stored)
+                        writeConversation(stored, sc.copy(meta = updated.copy(messageCount = sc.messages.size)))
                     }.onFailure { Logx.e("ConvStore", "更新会话 $id 元信息失败", it) }
                 }
             }
@@ -272,24 +257,34 @@ class ConversationStore(
                 .thenByDescending { it.updatedAt }
         )
         indexCache = sorted.toMutableList()
-        writeAtomic(indexFile, json.encodeToString(ListSerializerConversation, sorted))
+        writeAtomic(indexFile) { it.writeText(json.encodeToString(ListSerializerConversation, sorted)) }
     }
 
-    private fun writeAtomic(target: File, content: String) {
+    // 流式读写，避免长会话在手表上同时持有完整 JSON 字符串和消息对象。
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private fun readConversation(file: File) = file.inputStream().buffered().use {
+        json.decodeFromStream(StoredConversation.serializer(), it)
+    }
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private fun writeConversation(file: File, conversation: StoredConversation) = writeAtomic(file) { tmp ->
+        tmp.outputStream().buffered().use {
+            json.encodeToStream(StoredConversation.serializer(), conversation, it)
+        }
+    }
+
+    private fun writeAtomic(target: File, write: (File) -> Unit): Boolean =
         runCatching {
             val tmp = File(target.parentFile, target.name + ".tmp")
-            tmp.writeText(content)
+            write(tmp)
+            // 某些外置存储（FUSE）上 renameTo 不能覆盖已存在的目标，先删再换。
             if (!tmp.renameTo(target)) {
                 target.delete()
-                tmp.renameTo(target)
+                check(tmp.renameTo(target)) { "替换 ${target.name} 失败" }
             }
-        }.onFailure { Logx.e("ConvStore", "写入 ${target.name} 失败", it) }
-    }
+        }.onFailure { Logx.e("ConvStore", "写入 ${target.name} 失败", it) }.isSuccess
 
     companion object {
-        /** 单会话最多保留的消息条数，防止 JSON 无限膨胀（手表存储紧张） */
-        const val MAX_MESSAGES_PER_CONVERSATION = 400
-
         private val ListSerializerConversation =
             kotlinx.serialization.builtins.ListSerializer(Conversation.serializer())
 

@@ -10,6 +10,8 @@ import com.dshwatch.domain.agent.strOf
 import com.dshwatch.domain.agent.stringMapOf
 import com.dshwatch.net.CustomHeaders
 import com.dshwatch.net.Http
+import com.dshwatch.net.backend.ApiHttp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -49,6 +51,9 @@ import java.util.concurrent.TimeUnit
  * 搜索必须快速失败换源，所以这里单独建一个 callTimeout=12s 的 client。
  */
 object WebSearchTool : AgentTool {
+    const val SEARCH_KEY_ID = "__deepseek_search__"
+    private const val SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
+
     override val name = "web_search"
     override val description =
                     "联网搜索，返回标题 + 链接 + 摘要。用于你不知道或可能过时的信息。" +
@@ -115,6 +120,8 @@ object WebSearchTool : AgentTool {
      */
     private val officialClient by lazy {
         Http.client.newBuilder()
+            // OkHttp 跨域重定向时不会自动移除账号的自定义认证头。
+            .followRedirects(false)
             .callTimeout(30, TimeUnit.SECONDS)
             .build()
     }
@@ -132,7 +139,7 @@ object WebSearchTool : AgentTool {
          * 而下面那两条路抓的是搜索页 HTML，解析器一遇到改版就空手而归。
          * 按次计费（约 0.005 元/次），比省下来的失败重试便宜。
          *
-         * 三个前提缺一不可：当前供应商是 DeepSeek、有它的 Key、用户没自带请求头
+         * 优先使用独立搜索 Key，否则沿用 DeepSeek 渠道的凭据。自定义请求头只用于 HTML 源。
          * （带了 headers 说明他要的是「原样抓某个源」，不该被换掉）。
          *
          * 官方失败时**必须留下原因**：不然用户只看到首行的 (bing)，
@@ -141,7 +148,9 @@ object WebSearchTool : AgentTool {
         var officialNote = ""
         if (custom.values.isEmpty()) {
             val attempt = runCatching { searchDeepSeek(query, limit, ctx) }.getOrElse { e ->
-                SearchAttempt(null, "官方搜索未使用：${e.javaClass.simpleName} ${e.message.orEmpty().take(60)}")
+                if (e is CancellationException) throw e
+                // 请求头格式异常可能包含凭据原文。
+                SearchAttempt(null, "官方搜索未使用：${e.javaClass.simpleName}")
             }
             attempt.result?.let { return it }
             officialNote = attempt.note
@@ -224,6 +233,28 @@ object WebSearchTool : AgentTool {
      */
     private data class SearchAttempt(val result: ToolResult?, val note: String = "")
 
+    /** 独立 Key 和账号令牌只发往官方。兼容网关仍只使用自己的 Key 和地址。 */
+    internal fun searchBuilder(ctx: ToolContext): Request.Builder? {
+        val shared = ctx.apiKeyOf(SEARCH_KEY_ID).trim()
+        val builder = Request.Builder().url(SEARCH_URL)
+        if (shared.isNotEmpty()) {
+            ApiHttp.applyAuth(builder, shared, account = false)
+            return builder
+        }
+        val provider = ctx.settings().activeProvider ?: return null
+        val credential = if (provider.accountAuth) {
+            ctx.deepSeekToken()
+        } else {
+            val base = provider.normalizedBaseUrl().trimEnd('/')
+            if (!com.dshwatch.domain.DeepSeekPricing.isDeepSeek(base, provider.defaultModel, provider.name)) return null
+            builder.url(if (base.endsWith("/v1")) "$base/tools/search" else "$base/v1/tools/search")
+            ctx.apiKeyOf(provider.id)
+        }
+        if (credential.isBlank()) return null
+        ApiHttp.applyAuth(builder, credential, provider.accountAuth)
+        return builder
+    }
+
     /**
      * 调 `POST /v1/tools/search`。
      *
@@ -233,23 +264,8 @@ object WebSearchTool : AgentTool {
      */
     private suspend fun searchDeepSeek(query: String, limit: Int, ctx: ToolContext): SearchAttempt =
         withContext(Dispatchers.IO) {
-            val provider = ctx.settings().activeProvider
-                ?: return@withContext SearchAttempt(null, "官方搜索未使用：没有选中的供应商")
-            if (!com.dshwatch.domain.DeepSeekPricing.isDeepSeek(
-                    provider.normalizedBaseUrl(),
-                    provider.defaultModel,
-                    provider.name,
-                )
-            ) {
-                return@withContext SearchAttempt(null, "官方搜索未使用：当前供应商不是 DeepSeek")
-            }
-            val key = ctx.apiKeyOf(provider.id)
-            if (key.isBlank()) {
-                return@withContext SearchAttempt(null, "官方搜索未使用：这个供应商没有配置 Key")
-            }
-
-            val base = provider.normalizedBaseUrl().trimEnd('/')
-            val endpoint = if (base.endsWith("/v1")) "$base/tools/search" else "$base/v1/tools/search"
+            val builder = searchBuilder(ctx)
+                ?: return@withContext SearchAttempt(null, "官方搜索未使用：未配置搜索 Key 且当前渠道没有可用的 DeepSeek 凭据")
             // 官方对 query 的硬上限是 128 个 Unicode 字符，超了整个请求 400。
             // 长 query 往往后半段是修饰语，截断后再搜比直接退回抓页面更接近用户本意。
             val asked = clipQuery(query)
@@ -259,9 +275,7 @@ object WebSearchTool : AgentTool {
                 // 打开正文会把整页塞进结果，token 立刻翻十倍；摘要已经够模型判断相关性
                 put("need_content", false)
             }
-            val request = Request.Builder()
-                .url(endpoint)
-                .header("Authorization", "Bearer $key")
+            val request = builder
                 .header("Content-Type", "application/json")
                 .post(body.toString().toRequestBody(Http.JSON_MEDIA))
                 .build()
@@ -343,7 +357,7 @@ object WebSearchTool : AgentTool {
 
     /** 官方接口的状态码翻译。只取用户能据此行动的那几个 */
     private fun officialHint(code: Int): String = when (code) {
-        401 -> "Key 无效"
+        401 -> "凭据无效（API Key 或账号登录已过期）"
         402 -> "余额不足"
         429 -> "限流"
         400 -> "参数被拒（query 限 1~128 字符）"

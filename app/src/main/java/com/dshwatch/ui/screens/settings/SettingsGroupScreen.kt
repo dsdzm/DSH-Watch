@@ -35,12 +35,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dshwatch.core.AppContainer
+import com.dshwatch.data.settings.SecureKeyStore
 import com.dshwatch.domain.DeviceProfile
 import com.dshwatch.domain.DeviceTier
 import com.dshwatch.domain.PerfProfiles
+import com.dshwatch.domain.agent.tools.WebSearchTool
 import com.dshwatch.domain.bili.BiliClock
 import com.dshwatch.domain.bili.BiliImages
 import com.dshwatch.domain.bili.BiliMode
@@ -306,6 +309,7 @@ private fun AbilityGroup(
             showDivider = true,
             onClick = { showAgentDialog = true },
         )
+        DeepSeekSearchKeyRow(container.keyStore, s)
         SettingRow(
             title = s.agentMaxSteps,
             subtitle = s.entryAgentStepsDesc,
@@ -387,6 +391,65 @@ private fun AbilityGroup(
             onDismiss = { showFoldDialog = false },
         )
     }
+}
+
+@Composable
+private fun DeepSeekSearchKeyRow(store: SecureKeyStore, s: AppStrings) {
+    val id = WebSearchTool.SEARCH_KEY_ID
+    var configured by remember(store) { mutableStateOf(!store.storedApiKey(id).isNullOrBlank()) }
+    var editing by remember { mutableStateOf(false) }
+    val title = if (s.isChinese) "DeepSeek 搜索 API Key" else "DeepSeek Search API key"
+    SettingRow(
+        title = title,
+        subtitle = when {
+            configured -> if (s.isChinese) "已设置 · 所有模型优先使用" else "Set · Preferred for all models"
+            else -> if (s.isChinese) "未设置 · 可供所有模型共用" else "Not set · Shared across models"
+        },
+        trailing = "›",
+        showDivider = true,
+        onClick = { editing = true },
+    )
+    if (!editing) return
+
+    var draft by remember { mutableStateOf(store.storedApiKey(id).orEmpty()) }
+    var failed by remember { mutableStateOf(false) }
+    GlassDialog(
+        title = title,
+        onDismissRequest = { editing = false },
+        content = {
+            TextRow(
+                label = "API Key",
+                value = draft,
+                onValueChange = { draft = it },
+                isSecret = true,
+                keyboardType = KeyboardType.Password,
+            )
+            if (configured) TextButton(onClick = { draft = "" }) { Text(s.clear) }
+            Text(
+                if (s.isChinese) {
+                    "需允许调用 web_search。所有模型搜索时优先使用此密钥。清空并保存可恢复默认设置。"
+                } else {
+                    "Allow web_search to use this key first for all models. Clear and save to restore defaults."
+                },
+                style = MaterialTheme.typography.labelSmall,
+            )
+            if (failed) Text(
+                if (s.isChinese) "保存失败，请检查密钥存储" else "Save failed. Check key storage.",
+                color = MaterialTheme.colorScheme.error,
+            )
+        },
+        buttons = {
+            GlassDialogButton(s.cancel, onClick = { editing = false })
+            GlassDialogButton(s.save, primary = true) {
+                val value = draft.trim().ifBlank { null }
+                store.putApiKey(id, value)
+                val stored = store.storedApiKey(id)
+                configured = !stored.isNullOrBlank()
+                failed = stored != value
+                if (!failed) editing = false
+            }
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------

@@ -757,16 +757,11 @@ internal fun ExportDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var body by remember(conversation.id) { mutableStateOf<String?>(null) }
+    var body by remember(conversation.id) { mutableStateOf<ChatTranscript.Export?>(null) }
 
     LaunchedEffect(conversation.id) {
         val messages = container.conversationStore.load(conversation.id)?.messages.orEmpty()
-        body = ChatTranscript.encode(messages)
-    }
-
-    // 摘要要重新解析一遍，别放在 content 里 —— 那里每次重组都会再跑一次
-    val summary = remember(body) {
-        body?.let { ChatTranscript.summary(ChatTranscript.parse(it)) }
+        body = withContext(Dispatchers.Default) { ChatTranscript.export(messages) }
     }
 
     GlassDialog(
@@ -774,29 +769,36 @@ internal fun ExportDialog(
         title = "导出对话",
         maxContentHeight = 260,
         content = {
-            val text = body
+            val text = body?.text
             when {
                 text == null -> HintText("正在读取…")
-                text.isBlank() -> HintText("这个会话还没有可导出的内容")
+                text.isEmpty() -> HintText("这个会话还没有可导出的内容")
                 else -> {
-                    HintText(summary.orEmpty())
+                    HintText(body?.summary.orEmpty())
                     Spacer(Modifier.height(6.dp))
                     // 预览只给前几行：格式对不对，看一眼分隔线就够了
                     Text(
-                        text = text.lineSequence().take(5).joinToString("\n"),
+                        text = text.take(512).lineSequence().take(5).joinToString("\n"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(10.dp))
+                    // 剪贴板通过 Binder 传输，给约 1 MiB 的共享缓冲区留出余量。
+                    val canCopy = text.length <= 256 * 1024
                     GlassDialogRow(
                         title = "复制到剪贴板",
-                        subtitle = "整段文本，粘到笔记 / 聊天里",
+                        enabled = canCopy,
+                        subtitle = if (canCopy) "整段文本，粘到笔记 / 聊天里" else "文本过长，请保存或分享完整文件",
                         onClick = {
-                            clipboard.setText(AnnotatedString(text))
-                            Toast.makeText(context, "已复制 ${text.length} 字", Toast.LENGTH_SHORT).show()
-                            onDismiss()
+                            runCatching { clipboard.setText(AnnotatedString(text)) }
+                                .onSuccess {
+                                    Toast.makeText(context, "已复制 ${text.length} 字", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                }.onFailure {
+                                    Toast.makeText(context, "复制失败，请保存或分享完整文件", Toast.LENGTH_LONG).show()
+                                }
                         },
                     )
                     GlassDialogRow(
@@ -1119,7 +1121,7 @@ private fun writeTranscriptFile(
     val stamp = java.text.SimpleDateFormat("MMdd-HHmm", java.util.Locale.US)
         .format(java.util.Date())
     val file = java.io.File(dir, "${safeFileName(conversation.displayTitle)}-$stamp.txt")
-    file.writeText(text)
+    file.bufferedWriter().use { it.write(text) }
     file
 }.onFailure { com.dshwatch.core.Logx.e("Export", "导出文件写入失败", it) }.getOrNull()
 

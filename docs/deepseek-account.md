@@ -37,6 +37,7 @@ DeepSeek Harness 是开源的（`deepseek-ai/deepseek-harness`，MIT）。它的
 | 用途 | 请求 |
 |---|---|
 | 对话 | `POST https://api.deepseek.com/v1/chat/completions`，头 `x-dsh-auth-token: <token>` |
+| 联网搜索 | `POST https://api.deepseek.com/v1/tools/search`，头 `x-dsh-auth-token: <token>`（`WebSearchTool`；也可在设置里单独填搜索 Key，独立 Key 优先） |
 | 资料 | `GET /auth-api/v0/users/current` |
 | 余额 | `GET /api/v0/users/get_user_summary` |
 | 登出 | `POST /auth-api/v0/users/logout` |

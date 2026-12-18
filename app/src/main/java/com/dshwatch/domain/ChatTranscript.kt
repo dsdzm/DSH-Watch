@@ -86,43 +86,56 @@ object ChatTranscript {
      * 导回来却会变成真实的空消息。连续的同角色消息（agent 的多步回复）
      * 合并成一段，空行分隔 —— 否则一次工具调用链会切出七八个 `[AI]:`。
      */
-    fun encode(messages: List<ChatMessage>): String {
-        val turns = mutableListOf<Turn>()
-        for (m in messages) {
-            val text = m.content.trim()
-            if (text.isEmpty()) continue
-            if (m.status == MessageStatus.ERROR || m.status == MessageStatus.STREAMING) continue
-            val last = turns.lastOrNull()
-            if (last != null && last.role == m.role && m.role != Role.USER) {
-                turns[turns.lastIndex] = last.copy(text = last.text + "\n\n" + text)
-            } else {
-                turns.add(Turn(m.role, text))
-            }
-        }
-        return render(turns)
-    }
+    fun encode(messages: List<ChatMessage>): String = export(messages).text
+
+    class Export(val text: String, val summary: String)
+
+    fun export(messages: List<ChatMessage>): Export = format(
+        messages.asSequence()
+            .filterNot { it.status == MessageStatus.ERROR || it.status == MessageStatus.STREAMING }
+            .map { Turn(it.role, it.content) },
+        mergeReplies = true,
+    )
 
     /** 把已经整理好的段落渲染成文本。导出预览与单元测试都走这里 */
-    fun render(turns: List<Turn>): String {
+    fun render(turns: List<Turn>): String = format(turns.asSequence(), mergeReplies = false).text
+
+    // 同步统计摘要，避免为了显示条数再把长文本解析一遍。
+    private fun format(turns: Sequence<Turn>, mergeReplies: Boolean): Export {
         val sb = StringBuilder()
-        var blockOpen = false
+        var previous: Role? = null
+        var users = 0
+        var count = 0
+        var chars = 0
         var blockHasUser = false
         for (t in turns) {
-            if (t.text.isBlank()) continue
+            val text = t.text.trim()
+            if (text.isEmpty()) continue
             val isUser = t.role == Role.USER
-            if (!blockOpen || (isUser && blockHasUser)) {
+            chars += text.length
+            if (mergeReplies && !isUser && previous == t.role) {
+                sb.append('\n').append(text).append('\n')
+                chars += 2
+                count++
+                continue
+            }
+            if (previous == null || (isUser && blockHasUser)) {
                 if (sb.isNotEmpty()) sb.append('\n')
                 sb.append(BLOCK).append('\n')
-                blockOpen = true
                 blockHasUser = false
             } else {
                 sb.append(DIVIDER).append('\n')
             }
             sb.append('[').append(tagOf(t.role)).append("]:\n")
-            sb.append(t.text.trim()).append('\n')
-            if (isUser) blockHasUser = true
+            sb.append(text).append('\n')
+            previous = t.role
+            count++
+            if (isUser) {
+                blockHasUser = true
+                users++
+            }
         }
-        return sb.toString()
+        return Export(sb.toString(), "$users 轮 · $count 条 · $chars 字")
     }
 
     // ---------------- 导入 ----------------
