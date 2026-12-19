@@ -40,6 +40,8 @@ class ConversationStore(
 ) {
 
     private val indexFile = File(dir, "index.json")
+    val tasks = com.dshwatch.domain.agent.TaskStore(File(dir, ".agent-tasks"), json, io)
+    private fun tail(id: String) = File(dir, "$id.tail")
     private val mutex = Mutex()
 
     private var indexCache: MutableList<Conversation>? = null
@@ -133,6 +135,15 @@ class ConversationStore(
         }
     }
 
+    // 工具轮只更新最后一条消息。下次整轮保存合并到主文件，导出和冷启动共用同一读入口。
+    suspend fun saveToolTail(id: String, message: ChatMessage) = withContext(io) {
+        mutex.withLock {
+            check(file(id).exists() && writeAtomic(tail(id)) {
+                it.writeText(json.encodeToString(ChatMessage.serializer(), message))
+            }) { "工具结果保存失败" }
+        }
+    }
+
     suspend fun save(conv: StoredConversation): Unit = withContext(io) {
         mutex.withLock {
             val meta = conv.meta.copy(
@@ -140,7 +151,7 @@ class ConversationStore(
                 updatedAt = if (conv.meta.updatedAt == 0L) System.currentTimeMillis() else conv.meta.updatedAt,
             )
             // 窗口限制只用于渲染和模型上下文。导出会重新读盘，必须保存完整历史。
-            if (!writeConversation(file(meta.id), conv.copy(meta = meta))) return@withLock
+            check(writeConversation(file(meta.id), conv.copy(meta = meta))) { "会话保存失败" }
             val idx = readIndexLocked()
             val pos = idx.indexOfFirst { it.id == meta.id }
             if (pos >= 0) idx[pos] = meta else idx.add(meta)
@@ -216,15 +227,18 @@ class ConversationStore(
     }
 
     suspend fun delete(id: String): Unit = withContext(io) {
+        tasks.removeConversation(id)
         mutex.withLock {
             val idx = readIndexLocked()
             idx.removeAll { it.id == id }
             writeIndexLocked(idx)
             file(id).delete()
+            tail(id).delete()
         }
     }
 
     suspend fun clearAll(): Unit = withContext(io) {
+        tasks.clear()
         mutex.withLock {
             dir.listFiles()?.forEach { it.delete() }
             indexCache = mutableListOf()
@@ -262,8 +276,14 @@ class ConversationStore(
 
     // 流式读写，避免长会话在手表上同时持有完整 JSON 字符串和消息对象。
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    private fun readConversation(file: File) = file.inputStream().buffered().use {
-        json.decodeFromStream(StoredConversation.serializer(), it)
+    private fun readConversation(file: File): StoredConversation {
+        val stored = file.inputStream().buffered().use { json.decodeFromStream(StoredConversation.serializer(), it) }
+        val patch = tail(stored.meta.id)
+        val last = stored.messages.lastOrNull() ?: return stored
+        if (!patch.exists() || last.toolCalls.isEmpty()) return stored
+        val updated = json.decodeFromString(ChatMessage.serializer(), patch.readText())
+        if (last.id != updated.id || last.toolCalls.map { it.id } != updated.toolCalls.map { it.id }) return stored
+        return stored.copy(messages = stored.messages.toMutableList().apply { this[lastIndex] = updated })
     }
 
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
@@ -271,7 +291,7 @@ class ConversationStore(
         tmp.outputStream().buffered().use {
             json.encodeToStream(StoredConversation.serializer(), conversation, it)
         }
-    }
+    }.also { if (it) tail(conversation.meta.id).delete() }
 
     private fun writeAtomic(target: File, write: (File) -> Unit): Boolean =
         runCatching {

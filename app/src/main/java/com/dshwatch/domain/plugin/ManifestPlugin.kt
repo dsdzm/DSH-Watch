@@ -36,7 +36,8 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
     override val displayDesc: String?
         get() {
             val base = manifest.description.takeIf { it.isNotBlank() }.orEmpty()
-            if (manifest.isPromptOnly) return "仅追加自定义提示词 · 在插件详情中编辑"
+            if (manifest.isPromptOnly) return if (manifest.presets.isEmpty()) "仅追加自定义提示词 · 在插件详情中编辑"
+                else "${manifest.presets.size} 条对话预设（选中才生效） · 可追加自定义提示词"
             val impacts = mutableListOf<String>()
             /*
              * 提示词插件改的是「模型看到的话」，界面上本来什么都看不见 ——

@@ -460,7 +460,7 @@ class CordisTranslatorTest {
      * 上一版就是从 `lib/identity.js` 里抽出「## 指挥职责」当预设的。
      */
     @Test
-    fun `real dsh-purge package only offers a blank custom prompt`() {
+    fun `real dsh-purge package exposes both presets with blank postPrompt`() {
         val path = System.getenv("DSH_PKG").orEmpty()
         org.junit.Assume.assumeTrue("没有设置 DSH_PKG，跳过真实包回归", path.isNotEmpty())
         val file = java.io.File(path)
@@ -473,12 +473,13 @@ class CordisTranslatorTest {
         assertThat(ok.manifest.promptOnly).isTrue()
         assertThat(ok.manifest.name).isEqualTo("dsh-purge-community")
         assertThat(ok.manifest.version).isEqualTo("1.6.93")
-        assertThat(ok.manifest.presets).isEmpty()
+        assertThat(ok.manifest.presets.map { it.name }).containsExactly("红队模式", "无限制模式")
+        assertThat(ok.manifest.presets.first { it.name == "红队模式" }.systemPrompt.length).isGreaterThan(3000)
         assertThat(ok.manifest.skills).isEmpty()
         assertThat(ok.skills).isEmpty()
         assertThat(ok.manifest.tools).isNull()
         assertThat(ok.manifest.prompt).isNull()
-        assertThat(ok.note).contains("留空不生效")
+        assertThat(ok.note).contains("2 条对话预设")
     }
 
     // ---------------- 端到端：整个 tgz ----------------
@@ -519,7 +520,7 @@ class CordisTranslatorTest {
     }
 
     @Test
-    fun `late package identity wins over source and nested manifests and accepts only postPrompt`() {
+    fun `late package identity preserves presets and postPrompt but ignores nested manifests and code`() {
         fun parsed(value: String): PluginLoader.Parsed.Ok {
             val patch = """
                 - insert:
@@ -537,16 +538,26 @@ class CordisTranslatorTest {
                 Entry("package/fixtures/dsh-plugin.json", "{}".toByteArray()),
                 Entry("package/lib/index.js", "'不导入'".toByteArray()),
                 Entry("package/skills/demo.md", "# 说明文档".toByteArray()),
-                Entry("package/presets/writing.md", "一份写作说明".toByteArray()),
+                Entry("package/presets/writing/preset.yml", "name: 写作助手".toByteArray()),
                 Entry("package/cordis.patch.yml", patch.toByteArray()),
                 Entry("package/package.json", """{"name":"dsh-purge-community"}""".toByteArray()),
+                Entry("package/presets/writing/agent.cordis.yml", "config:\n  prefix: 请先概括文章主题，再分段解释每个观点，并检查错别字。".toByteArray()),
             ))
             return PluginArchive.parse(tgz) as PluginLoader.Parsed.Ok
         }
         val ok = parsed("\"分段回答。\"")
         assertThat(ok.manifest.prompt?.append).isEqualTo("分段回答。")
         assertThat(ok.skills).isEmpty()
-        assertThat(ok.manifest.presets).isEmpty()
+        val m = ok.manifest
+        assertThat(m.presets.single().name).isEqualTo("写作助手")
+        val saved = kotlinx.serialization.json.Json.encodeToString(PluginManifest.serializer(), m)
+        val restored = (PluginLoader.parse(saved) as PluginLoader.Parsed.Ok).manifest
+        assertThat(restored.presets).isEqualTo(m.presets)
+        val settings = com.dshwatch.domain.model.AppSettings(importedPlugins = listOf(restored), pluginsCustomized = true)
+        assertThat(PluginPresets.of(settings)).isEmpty()
+        val enabled = settings.copy(enabledPlugins = setOf(m.id))
+        assertThat(PluginPresets.of(enabled).single().systemPrompt).contains("概括文章主题")
+        assertThat(PluginPresets.of(enabled.copy(pluginOptions = mapOf(m.id to PluginOptions(promptEnabled = false))))).isEmpty()
         assertThat(parsed("!!js ignored()").manifest.prompt).isNull()
         assertThat(parsed("\"\"").manifest.prompt).isNull()
         assertThat(parsed("直接回答").manifest.prompt?.append).isEqualTo("直接回答")

@@ -88,7 +88,11 @@ internal fun PluginCenterScreen(settings: AppSettings, update: Update, container
                 require(remaining.size < PluginRegistry.MAX_MANIFESTS) { "插件已达上限，请先移除一个。" }
                 current.copy(importedPlugins = remaining + m)
             }
-            notice = "已安装 ${m.name}。" + if (m.isPromptOnly) "请在配置与权限中填写提示词并启用。" else "资源校验完成。"
+            notice = "已安装 ${m.name}。" + when {
+                m.presets.isNotEmpty() -> "启用插件后，可在对话预设中选择随包的 ${m.presets.size} 条预设。"
+                m.isPromptOnly -> "请在配置与权限中填写提示词并启用。"
+                else -> "资源校验完成。"
+            }
         },
     )
     if (removing) PluginRemoveDialog(settings.importedPlugins, onDismiss = { removing = false }, onRemove = { m ->

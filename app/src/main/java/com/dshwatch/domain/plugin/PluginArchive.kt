@@ -310,7 +310,7 @@ object PluginArchive {
                 size <= CordisTranslator.MAX_FILE &&
                 sources.size < CordisTranslator.MAX_SOURCES &&
                 sourceBytes + size <= CordisTranslator.MAX_TOTAL
-            val assetOk = !promptOnly && isFile && isPresetAsset(name0) &&
+            val assetOk = isFile && isPresetAsset(name0) &&
                 size <= CordisTranslator.MAX_FILE &&
                 assets.size < CordisTranslator.MAX_ASSETS &&
                 assetBytes + size <= CordisTranslator.MAX_ASSET_TOTAL
@@ -370,7 +370,6 @@ object PluginArchive {
                                 // tar 中源码可能排在包名之前，丢弃已缓存文本，禁止送入候选解析。
                                 if (promptOnly) {
                                     sources.clear()
-                                    assets.clear()
                                     skills.clear()
                                 }
                             }
@@ -418,6 +417,7 @@ object PluginArchive {
             return Scan.NpmOnly(meta.name, CordisTranslator.Bundle(
                 meta = meta,
                 sources = emptyList(),
+                assets = assets.filter { it.path.startsWith("${pkgDir.orEmpty()}presets/") },
                 patch = patch?.takeIf { it.first == pkgDir }?.second.orEmpty(),
             ))
         }

@@ -107,6 +107,7 @@ internal object SettingsGroups {
     const val RUNTIME = "runtime"
     const val CONNECTION = "connection"
     const val PLUGINS = "plugins"
+    const val TASKS = "agent_tasks"
     const val PLUGIN_DETAIL = "plugin/"
     const val MCP = "mcp"
     const val BILI = "bili"
@@ -114,7 +115,7 @@ internal object SettingsGroups {
 
     /** 顺序即一级页的显示顺序。插件、MCP、B站 紧跟「AI 能力」—— 它们扩展的都是能力 */
     val all = listOf(
-        ACCOUNT, MODEL, ABILITY, PLUGINS, MCP, BILI, QQ, CHAT, APPEARANCE, FILES, DATA, RUNTIME, CONNECTION,
+        ACCOUNT, MODEL, ABILITY, TASKS, PLUGINS, MCP, BILI, QQ, CHAT, APPEARANCE, FILES, DATA, RUNTIME, CONNECTION,
     )
 
     fun title(id: String, s: AppStrings): String = when (id) {
@@ -127,6 +128,7 @@ internal object SettingsGroups {
         DATA -> if (s.isChinese) "数据管理" else "Data"
         RUNTIME -> s.groupRuntime
         PLUGINS -> if (s.isChinese) "插件中心" else "Plugin center"
+        TASKS -> if (s.isChinese) "任务中心" else "Task center"
         MCP -> s.groupMcp
         BILI -> s.groupBili
         QQ -> s.groupQq
@@ -217,6 +219,7 @@ fun SettingsGroupScreen(
             SettingsGroups.DATA -> DataGroup(container, s)
             SettingsGroups.RUNTIME -> RuntimeGroup(settings, update, profile, s)
             SettingsGroups.PLUGINS -> PluginCenterScreen(settings, update, container, nav, s)
+            SettingsGroups.TASKS -> TaskCenterScreen(container, nav)
             SettingsGroups.MCP -> McpGroup(settings, update, container, s)
             SettingsGroups.BILI -> BiliGroup(settings, update, container, nav, s)
             SettingsGroups.QQ -> QqGroup(settings, update, container, s)

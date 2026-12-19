@@ -114,6 +114,7 @@ class ChatEngineTest {
         private val scripts: List<List<ChatEvent>>,
         /** 第一次调用直接抛错，用来模拟"网关不支持非流式" */
         private val failFirst: Boolean = false,
+        private val delayMs: Long = 0,
     ) : ChatBackend {
         var calls = 0
             private set
@@ -124,6 +125,7 @@ class ChatEngineTest {
 
         override fun streamChat(request: ChatRequest): Flow<ChatEvent> = flow {
             requests += request
+            if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
             if (failFirst && !failedOnce) {
                 // 只失败一次：重试那次仍然播放脚本第 0 条
                 failedOnce = true
@@ -778,6 +780,107 @@ class ChatEngineTest {
         argsChunks.forEach { add(ChatEvent.ToolCallDelta(index, null, null, it)) }
         add(ChatEvent.Finish("tool_calls"))
         add(ChatEvent.Completed)
+    }
+
+    @Test
+    fun `network failure resumes with settled tool result without replay`() = runTest {
+        val echo = EchoTool()
+        val backend = ScriptedBackend(listOf(toolCallScript(),
+            listOf(ChatEvent.Failure(DshError.from(java.io.IOException("offline")))),
+            listOf(ChatEvent.Text("恢复完成"), ChatEvent.Completed)))
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(echo))
+        engine.send("测试掉线")
+        advanceUntilIdle()
+        val task = store.tasks.book.value.tasks.single()
+        assertThat(task.state.name).isEqualTo("FAILED")
+        engine.resumeTask(task.id)
+        advanceUntilIdle()
+        assertThat(echo.executed).isEqualTo(1)
+        assertThat(engine.messages.value.last().content).isEqualTo("恢复完成")
+        assertThat(store.tasks.book.value.tasks.single().state.name).isEqualTo("DONE")
+    }
+
+    @Test
+    fun `time budget settles a slow streaming placeholder and leaves a resumable task`() = runTest {
+        val backend = ScriptedBackend(listOf(listOf(ChatEvent.Text("迟到"), ChatEvent.Completed)), delayMs = 61000)
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(EchoTool()))
+        store.tasks.configure(com.dshwatch.domain.agent.TaskBudget(minutes = 1))
+        engine.send("测试超时")
+        advanceUntilIdle()
+        val task = store.tasks.book.value.tasks.single()
+        assertThat(task.state.name).isEqualTo("BUDGET")
+        assertThat(engine.streaming.value).isFalse()
+        assertThat(engine.messages.value.last().status).isEqualTo(MessageStatus.STOPPED)
+        assertThat(store.load(task.conversation)!!.messages.last().status).isEqualTo(MessageStatus.STOPPED)
+    }
+
+    @Test
+    fun `queue starts two independent conversations in order without duplicate user messages`() = runTest {
+        val backend = ScriptedBackend(listOf("一", "二").map { listOf(ChatEvent.Text(it), ChatEvent.Completed) })
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(EchoTool()))
+        assertThat(engine.enqueueTask("第一件事")).isEqualTo("已加入队列")
+        assertThat(engine.enqueueTask("第二件事")).isEqualTo("已加入队列")
+        advanceUntilIdle()
+        val tasks = store.tasks.book.value.tasks
+        assertThat(tasks.map { it.state.name }).containsExactly("DONE", "DONE")
+        assertThat(tasks.map { it.conversation }.distinct()).hasSize(2)
+        for (task in tasks) {
+            val messages = store.load(task.conversation)!!.messages
+            assertThat(messages.map { it.content }).containsExactly(task.title, if (task.title == "第一件事") "一" else "二").inOrder()
+        }
+    }
+
+    @Test
+    fun `pause at approval then replan restores the original turn without running pending tools`() = runTest {
+        val tool = EchoTool()
+        val backend = ScriptedBackend(listOf(toolCallScript(), listOf(ChatEvent.Text("已重新规划"), ChatEvent.Completed)))
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.ASK_EVERY_STEP), backend, tools = listOf(tool))
+        engine.send("测试断点")
+        advanceUntilIdle()
+        val task = store.tasks.book.value.tasks.single()
+        assertThat(task.state.name).isEqualTo("APPROVAL")
+        engine.pauseTask(task.id)
+        advanceUntilIdle()
+        assertThat(store.tasks.book.value.tasks.single().state.name).isEqualTo("PAUSED")
+        assertThat(engine.resumeTask(task.id, replan = true)).isEqualTo("已打开原会话")
+        advanceUntilIdle()
+        assertThat(tool.executed).isEqualTo(0)
+        assertThat(store.tasks.book.value.tasks.single().state.name).isEqualTo("DONE")
+        assertThat(engine.messages.value.last().content).isEqualTo("已重新规划")
+        assertThat(engine.messages.value[1].toolCalls.single().status).isEqualTo(ToolStatus.SKIPPED)
+        assertThat(engine.messages.value.count { it.role == Role.USER }).isEqualTo(1)
+    }
+
+    @Test
+    fun `tool budget stops before a second side effect and preserves first output`() = runTest {
+        val tool = EchoTool()
+        val backend = ScriptedBackend(listOf(toolCallScript(), toolCallScript(id = "call_2"), listOf(ChatEvent.Text("完成"), ChatEvent.Completed)))
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(tool))
+        store.tasks.configure(com.dshwatch.domain.agent.TaskBudget(tools = 1))
+        engine.send("只做一步")
+        advanceUntilIdle()
+        val task = store.tasks.book.value.tasks.single()
+        assertThat(task.state.name).isEqualTo("BUDGET")
+        assertThat(task.calls).isEqualTo(1)
+        assertThat(store.load(task.conversation)!!.messages[1].toolCalls.single().status).isEqualTo(ToolStatus.SUCCESS)
+        store.tasks.configure(task.budget.copy(tools = 2))
+        engine.resumeTask(task.id)
+        advanceUntilIdle()
+        assertThat(tool.executed).isEqualTo(1)
+        assertThat(store.tasks.book.value.tasks.single().rounds).isEqualTo(3)
+        assertThat(store.tasks.book.value.tasks.single().state.name).isEqualTo("DONE")
+    }
+
+    @Test
+    fun `duplicate tool ids in a model batch cannot execute twice`() = runTest {
+        val tool = EchoTool()
+        val duplicate = toolCallScript().dropLast(2) + toolCallScript(index = 1)
+        val backend = ScriptedBackend(listOf(duplicate, listOf(ChatEvent.Text("完成"), ChatEvent.Completed)))
+        val (engine, _) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(tool))
+        engine.send("执行")
+        advanceUntilIdle()
+        assertThat(tool.executed).isEqualTo(1)
+        assertThat(engine.messages.value[1].toolCalls).hasSize(1)
     }
 
     @Test

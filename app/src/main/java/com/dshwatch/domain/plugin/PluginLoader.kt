@@ -21,9 +21,12 @@ data class PluginCompatibility(
     companion object {
         fun of(manifest: PluginManifest): PluginCompatibility {
             if (manifest.isPromptOnly) return PluginCompatibility(
-                mode = "仅自定义提示词",
-                supported = listOf("自定义追加提示词"),
-                unsupported = listOf("随包预设和技能", "脚本和工具注册", "桌面面板", "宿主修改"),
+                mode = if (manifest.presets.isEmpty()) "仅自定义提示词" else "对话预设与自定义提示词",
+                supported = buildList {
+                    if (manifest.presets.isNotEmpty()) add("${manifest.presets.size} 条预设")
+                    add("自定义追加提示词")
+                },
+                unsupported = listOf("随包技能", "脚本和工具注册", "桌面面板", "宿主修改"),
             )
             val supported = buildList {
                 if (!manifest.prompt?.append.isNullOrBlank()) add("追加提示词")
@@ -152,6 +155,7 @@ object PluginLoader {
             name = manifest.name,
             version = manifest.version,
             promptOnly = true,
+            presets = manifest.presets,
             translated = manifest.translated,
             // 旧版清单里的 append 可能是从源码猜出的文字，不能当成用户配置重新激活。
             prompt = manifest.prompt?.append?.takeIf { manifest.promptOnly && it.isNotBlank() }

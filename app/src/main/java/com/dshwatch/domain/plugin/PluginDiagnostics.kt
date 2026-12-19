@@ -33,8 +33,8 @@ object PluginDiagnostics {
         else {
             val text = preview(m, settings, opt.copy(skillsEnabled = false))
             if (text.isNotEmpty()) parts += "提示词 ${text.length} 字"
-            else if (m.isPromptOnly) parts += "待填写自定义提示词"
-            if (!m.isPromptOnly && m.presets.isNotEmpty()) {
+            else if (m.isPromptOnly && m.presets.isEmpty()) parts += "待填写自定义提示词"
+            if (m.presets.isNotEmpty()) {
                 val id = provider.presetId.ifBlank { settings.activePresetId }
                 val selected = m.presets.find { PluginPresets.idOf(m.id, it.id) == id }
                 parts += when {

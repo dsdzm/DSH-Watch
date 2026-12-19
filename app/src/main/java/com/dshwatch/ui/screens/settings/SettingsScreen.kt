@@ -128,6 +128,7 @@ private fun groupIcon(id: String): ImageVector = when (id) {
     SettingsGroups.MODEL -> Icons.Outlined.Cloud
     SettingsGroups.ABILITY -> Icons.Outlined.AutoAwesome
     SettingsGroups.PLUGINS -> Icons.Outlined.Extension
+    SettingsGroups.TASKS -> Icons.Outlined.AutoAwesome
     SettingsGroups.MCP -> Icons.Outlined.Hub
     SettingsGroups.BILI -> Icons.Outlined.Videocam
     SettingsGroups.QQ -> Icons.Outlined.Forum
@@ -174,6 +175,7 @@ private fun summaryOf(
         }
     }
 
+    SettingsGroups.TASKS -> "进度、断点续作和执行预算"
     SettingsGroups.PLUGINS -> {
         val on = settings.pluginsResolved(PluginRegistry.defaultEnabled())
         val total = PluginRegistry.allFor(settings).size

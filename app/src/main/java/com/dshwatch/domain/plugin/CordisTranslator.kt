@@ -182,16 +182,22 @@ object CordisTranslator {
         val meta = bundle.meta
         if (promptOnly(meta.name)) {
             val text = postPrompt(bundle.patch)
+            val presets = filePresets(bundle.assets, emptyList())
+            if (bundle.assets.any { isDeclared(it.path) } && presets.isEmpty()) {
+                return PluginLoader.Parsed.Err("$where 包含预设声明，但未能解析预设正文。请检查预设文件是否完整。")
+            }
             val id = makeId(meta.name)
             val manifest = PluginManifest(
                 id = id, name = displayName(meta.name, id), version = meta.version,
                 promptOnly = true, translated = true,
+                presets = presets,
                 prompt = text.takeIf { it.isNotBlank() }?.let { PromptPart(append = it) },
             )
             manifest.validate()?.let { return PluginLoader.Parsed.Err(it) }
             return PluginLoader.Parsed.Ok(
                 manifest,
-                if (text.isBlank()) "包内没有可用的 postPrompt。导入后请在插件详情填写自定义提示词，留空不生效。"
+                if (presets.isNotEmpty()) "包含 ${presets.size} 条对话预设。启用插件后请在预设列表中选择，自定义提示词可留空。"
+                else if (text.isBlank()) "包内没有可用的 postPrompt。导入后请在插件详情填写自定义提示词，留空不生效。"
                 else "检测到 postPrompt 文本。请核对后再导入，之后可在插件详情修改。",
             )
         }
@@ -230,19 +236,8 @@ object CordisTranslator {
          * 「数据规模翻倍」），把它们当预设，用户会得到一屏看起来像预设、
          * 实际全是内部文档的条目 —— 而真正的预设一条都没进来。
          */
-        val ids = HashSet<String>()
         val hasDeclared = bundle.assets.any { isDeclared(it.path) }
-        val declared = declaredPresets(bundle.assets, ids)
-        val presets = when {
-            declared.isNotEmpty() -> declared
-            /*
-             * 有声明文件却一条也没解出来：说明这份 YAML 用了这里没覆盖的写法。
-             * 此时**仍然不回到源码里猜** —— 猜出来的东西一定不是作者的预设，
-             * 给它一个「已导入」的假象，比报错更难查。
-             */
-            hasDeclared -> assetPresets(bundle.assets, ids)
-            else -> pairPresets(joined, ids) + assetPresets(bundle.assets, ids)
-        }.distinctBy { it.systemPrompt.trim() }.take(PluginManifest.MAX_PRESETS)
+        val presets = filePresets(bundle.assets, joined)
         val usedByPreset = presets.map { it.systemPrompt.trim() }.toSet()
 
         /*
@@ -651,6 +646,17 @@ object CordisTranslator {
             )
         }
         return out
+    }
+
+    private fun filePresets(assets: List<Source>, literals: List<Lit>): List<PresetPart> {
+        val ids = HashSet<String>()
+        val declared = declaredPresets(assets, ids)
+        return when {
+            declared.isNotEmpty() -> declared
+            // 有声明时即使解析失败也不从源码猜预设。
+            assets.any { isDeclared(it.path) } || literals.isEmpty() -> assetPresets(assets, ids)
+            else -> pairPresets(literals, ids) + assetPresets(assets, ids)
+        }.distinctBy { it.systemPrompt.trim() }.take(PluginManifest.MAX_PRESETS)
     }
 
     /**

@@ -321,6 +321,7 @@ private fun groupIcon(id: String): ImageVector = when (id) {
     SettingsGroups.MODEL -> Icons.Outlined.Cloud
     SettingsGroups.ABILITY -> Icons.Outlined.AutoAwesome
     SettingsGroups.PLUGINS -> Icons.Outlined.Extension
+    SettingsGroups.TASKS -> Icons.Outlined.AutoAwesome
     SettingsGroups.MCP -> Icons.Outlined.Hub
     SettingsGroups.BILI -> Icons.Outlined.Videocam
     SettingsGroups.QQ -> Icons.Outlined.Forum
@@ -351,6 +352,7 @@ private fun appearanceSummary(settings: AppSettings): String {
 private fun summaryOf(id: String, settings: AppSettings): String = when (id) {
     SettingsGroups.MODEL -> settings.activeProvider?.defaultModel ?: "未配置"
     SettingsGroups.ABILITY -> settings.agentMode.label
+    SettingsGroups.TASKS -> "进度、断点续作和执行预算"
     SettingsGroups.PLUGINS -> {
         val on = settings.pluginsResolved(com.dshwatch.domain.plugin.PluginRegistry.defaultEnabled())
         val total = com.dshwatch.domain.plugin.PluginRegistry.allFor(settings).size

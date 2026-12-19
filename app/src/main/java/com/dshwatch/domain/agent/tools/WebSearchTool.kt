@@ -127,7 +127,7 @@ object WebSearchTool : AgentTool {
     }
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
-        val query = args.strOf("query") ?: return ToolResult.fail("缺少 query 参数")
+        val query = args.strOf("query")?.trim()?.takeIf { it.isNotEmpty() } ?: return ToolResult.fail("缺少 query 参数")
         val limit = (args.intOf("max_results") ?: 6).coerceIn(1, 10)
         val custom = CustomHeaders.sanitize(args.stringMapOf("headers"))
 
@@ -167,10 +167,12 @@ object WebSearchTool : AgentTool {
                 runCatching { fetch(engine, query, custom.values) }
             }
             outcome.onFailure { e ->
-                failures += "${engine.label}: ${e.javaClass.simpleName} ${e.message.orEmpty().take(80)}"
+                if (e is CancellationException) throw e
+                failures += "${engine.label}: ${e.javaClass.simpleName}"
             }
             val html = outcome.getOrNull() ?: continue
-            val hits = runCatching { engine.parse(html, limit) }.getOrDefault(emptyList())
+            val hits = runCatching { engine.parse(html, 10) }.getOrDefault(emptyList())
+                .filter { validLink(it.url) }.distinctBy { it.url.substringBefore('#') }.take(limit)
             if (hits.isEmpty()) {
                 emptySource = engine.label
                 continue
@@ -282,7 +284,6 @@ object WebSearchTool : AgentTool {
 
             val text = try {
                 officialClient.newCall(request).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         // 402 余额、429 限流、401 换 Key —— 都不该打断对话，交给 HTML 源接手
                         return@withContext SearchAttempt(
@@ -290,7 +291,7 @@ object WebSearchTool : AgentTool {
                             "官方搜索未使用：HTTP ${resp.code} ${officialHint(resp.code)}",
                         )
                     }
-                    raw
+                    boundedBody(resp.body)
                 }
             } catch (e: IOException) {
                 return@withContext SearchAttempt(
@@ -309,7 +310,7 @@ object WebSearchTool : AgentTool {
                 return@withContext SearchAttempt(null, "官方搜索未使用：官方返回 0 条结果")
             }
 
-            val formatted = formatOfficial(asked, items)
+            val formatted = formatOfficial(asked, items, limit)
                 ?: return@withContext SearchAttempt(null, "官方搜索未使用：结果里没有可用链接")
 
             val clippedNote = if (asked != query) "（query 超过 128 字符，已截断后再搜）\n" else ""
@@ -331,13 +332,14 @@ object WebSearchTool : AgentTool {
      * 字段名（summary / site_name / date）写错一个，表现是「搜索有结果但摘要全空」，
      * 不报错、只是安静地变差。
      */
-    internal fun formatOfficial(query: String, items: List<JsonObject>): String? {
+    internal fun formatOfficial(query: String, items: List<JsonObject>, limit: Int = 10): String? {
+        val seen = HashSet<String>()
         val sb = StringBuilder()
         sb.append("搜索「").append(query).append("」的结果（DeepSeek 搜索）：\n")
         var n = 0
         items.forEach { item ->
-            val url = item.str("url").orEmpty()
-            if (url.isBlank()) return@forEach
+            val url = item.str("url").orEmpty().trim()
+            if (n >= limit || !validLink(url) || !seen.add(url.substringBefore('#'))) return@forEach
             n++
             sb.append(n).append(". ").append(item.str("title").orEmpty()).append('\n')
             sb.append("   ").append(url).append('\n')
@@ -374,8 +376,20 @@ object WebSearchTool : AgentTool {
         CustomHeaders.apply(builder, headers)
         client.newCall(builder.get().build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string().orEmpty()
+            return boundedBody(resp.body)
         }
+    }
+
+    private fun validLink(url: String) = runCatching {
+        val uri = java.net.URI(url)
+        uri.scheme?.lowercase() in setOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null
+    }.getOrDefault(false)
+
+    internal fun boundedBody(body: okhttp3.ResponseBody?): String {
+        if (body == null) return ""
+        val max = 2L * 1024 * 1024
+        if (body.contentLength() > max || body.source().request(max + 1)) throw IOException("搜索响应过大")
+        return body.string()
     }
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")

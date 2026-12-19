@@ -5,6 +5,13 @@ import com.dshwatch.core.Logx
 import com.dshwatch.data.store.ConversationStore
 import com.dshwatch.data.store.StoredConversation
 import com.dshwatch.data.usage.UsageRepository
+import com.dshwatch.domain.agent.AgentTask
+import com.dshwatch.domain.agent.TaskRun
+import com.dshwatch.domain.agent.timed
+import com.dshwatch.domain.agent.TaskState
+import com.dshwatch.domain.agent.BudgetReached
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import com.dshwatch.domain.agent.AgentGuide
 import com.dshwatch.domain.agent.AgentTool
 import com.dshwatch.domain.agent.ApprovalPolicy
@@ -228,7 +235,7 @@ class ChatEngine(
         if (droppedPrefix.isEmpty()) _messages.value else droppedPrefix + _messages.value
 
     /** 当前发给模型的历史起点（下标，相对于 [snapshotMessages]） */
-    fun contextStart(): Int = contextStart.coerceIn(0, snapshotMessages().size)
+    fun contextStart(): Int = contextStart.coerceIn(0, droppedPrefix.size + _messages.value.size)
 
     /**
      * 把上下文切到 [upTo]（相对完整消息的下标），并落盘。
@@ -618,6 +625,11 @@ class ChatEngine(
             Logx.w(TAG, "会话不存在：$conversationId")
             return
         }
+        showConversation(sc)
+    }
+
+    private fun showConversation(sc: StoredConversation) {
+        if (_conversation.value?.id != sc.meta.id) sessionApproved.clear()
         _live.value = LiveDelta()
         _banner.value = null
         _conversation.value = sc.meta
@@ -735,7 +747,11 @@ class ChatEngine(
         )
     }
 
-    suspend fun deleteConversation(id: String) {        if (_conversation.value?.id == id) {
+    suspend fun deleteConversation(id: String) {
+        if (_conversation.value?.id == id) {
+            val running = job
+            cancelRunning(silent = true)
+            running?.join()
             _conversation.value = null
             _messages.value = emptyList()
             droppedPrefix = emptyList()
@@ -1034,6 +1050,82 @@ class ChatEngine(
     /** 用户主动点「停止」 */
     fun stop() = cancelRunning(silent = false)
 
+    private val queueLock = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun enqueueTask(text: String): String {
+        val goal = text.trim().ifEmpty { return "请填写任务目标" }
+        val settings = settingsRepo.current()
+        val provider = settings.activeProvider ?: return "请先配置渠道"
+        if (settings.agentMode == AgentMode.OFF || provider.type != ProviderType.OPENAI_COMPAT ||
+            provider.defaultModel.isBlank() || MediaModels.kindOf(provider.defaultModel) != null || toolRegistry().tools.isEmpty()) {
+            return "请先选择支持工具的对话模型并开启 Agent"
+        }
+        val book = store.tasks.load()
+        val conv = ConversationStore.newConversation(provider.id, provider.defaultModel, settings.activePresetId, autoTitle(goal))
+        val msg = ConversationStore.newMessage(Role.USER, goal, model = conv.model, providerId = provider.id)
+        store.save(StoredConversation(conv, listOf(msg)))
+        store.tasks.save(AgentTask(msg.id, conv.id, goal.take(72), provider.id, conv.model, book.budget,
+            state = TaskState.QUEUED, detail = "等待执行"))
+        appScope.launch {
+            queueLock.withLock {
+                job?.join()
+                if (store.tasks.book.value.tasks.none { it.id == msg.id && it.state == TaskState.QUEUED }) return@withLock
+                val result = runCatching { resumeTask(msg.id) }.getOrElse { "请检查会话后手动继续" }
+                if (result == "已打开原会话") job?.join()
+                else store.tasks.book.value.tasks.find { it.id == msg.id && it.state == TaskState.QUEUED }?.let {
+                    store.tasks.save(it.copy(state = TaskState.PAUSED, detail = result))
+                }
+            }
+        }
+        return "已加入队列"
+    }
+
+    fun stopTask(id: String) {
+        if (store.tasks.book.value.tasks.any { it.id == id && it.state.active && it.conversation == _conversation.value?.id }) stop()
+    }
+
+    fun pauseTask(id: String) {
+        if (store.tasks.book.value.tasks.any { it.id == id && it.state.active && it.conversation == _conversation.value?.id }) {
+            cancelRunning(silent = true)
+            _banner.value = Banner("任务已暂停，可从任务中心继续")
+        }
+    }
+
+    suspend fun resumeTask(id: String, replan: Boolean = false, verified: Boolean = false): String {
+        if (job?.isActive == true) return "请先暂停当前任务"
+        val book = store.tasks.load()
+        val task = book.tasks.firstOrNull { it.id == id } ?: return "任务已移除"
+        if (task.state.terminal || task.state.active) return "任务状态已改变"
+        if (task.pendingTool.isNotEmpty() && !verified) return "请先核实 ${task.pendingTool} 的执行结果"
+        val settings = settingsRepo.current()
+        val provider = settings.activeProvider
+        if (provider == null || provider.id != task.provider) return "请切回原供应商后继续"
+        if (settings.agentMode == AgentMode.OFF) return "请先开启 Agent 模式"
+        val resumed = task.copy(budget = book.budget)
+        resumed.limit(provider)?.let { return "$it，请检查预算和渠道单价" }
+        val stored = store.load(task.conversation) ?: return "原会话已删除或不可读"
+        val origin = stored.messages.lastOrNull { it.role == Role.USER }
+        if (origin?.id != id) return "原会话已有新指令或原消息已删除，不能直接续作"
+        if (job?.isActive == true) return "请先暂停当前任务"
+        if (store.tasks.book.value.tasks.find { it.id == id } != task) return "任务状态已改变"
+        sessionApproved.clear()
+        val restored = stored.messages.map { message ->
+            if (message.parentId != id || message.toolCalls.all { it.isSettled }) message
+            else message.copy(toolCalls = message.toolCalls.map { call ->
+                if (call.isSettled) call else call.copy(status = ToolStatus.SKIPPED,
+                    result = if (call.status == ToolStatus.RUNNING) "上次执行中断，结果未知，请先核实再决定下一步" else "上次未执行")
+            })
+        }
+        showConversation(stored.copy(messages = restored))
+        job = appScope.launch {
+            guardedRun {
+                runSend(regenerateOf = id, providerId = task.provider, modelOverride = task.model,
+                    resume = resumed, replan = replan)
+            }
+        }
+        return "已打开原会话"
+    }
+
     fun dismissBanner() {
         _banner.value = null
     }
@@ -1062,7 +1154,7 @@ class ChatEngine(
         _question.value = null
         if (wasRunning) {
             backends.cancelAll()
-            j?.cancel()
+            j?.cancel(CancellationException(if (silent) "pause" else "stop"))
         }
 
         val live = _live.value
@@ -1340,6 +1432,8 @@ class ChatEngine(
         continuation: ChatMessage? = null,
         /** 重新生成时已有的历史版本，成功后连同新回答一起写进消息 */
         branchVersions: List<com.dshwatch.domain.model.MessageVersion> = emptyList(),
+        resume: AgentTask? = null,
+        replan: Boolean = false,
     ) {
         val settings = settingsRepo.current()
         /*
@@ -1454,8 +1548,7 @@ class ChatEngine(
         // 持久化点：走到这里说明这是一次真实对话，会话该出现在列表里了。
         // 新建的会话就是靠这一句落盘的（startNew 刻意不落盘）。
         // 顺带把用户消息也立刻写进去 —— 以前要等 finalize，中途被杀就丢了。
-        runCatching { persist(conv, workingList) }
-            .onFailure { Logx.e(TAG, "会话落盘失败", it) }
+        persist(conv, workingList)
 
         // 3) Agent 开关
         val registry = toolRegistry()
@@ -1481,6 +1574,7 @@ class ChatEngine(
             settings.agentMode != AgentMode.OFF &&
             provider.type == ProviderType.OPENAI_COMPAT &&
             sceneTools.isNotEmpty()
+        if (resume != null) check(agentOn && provider.id == resume.provider && conv.id == resume.conversation) { "原任务的执行环境已变化" }
         /*
          * 工具表全量下发。
          *
@@ -1605,10 +1699,19 @@ class ChatEngine(
          * 测试用 runTest 的虚拟时间，切到真实调度器会卡在别的线程上等不到结果。
          * 单文件最多 6 万字，一次同步读在几毫秒内，且只发生在带附件的消息上。
          */
-        val attachTexts: Map<String, String> = fullSeq.flatMap { it.attachments }
+        val contextMessages = fullSeq.subList(fromIndex, fullSeq.size)
+        val attachTexts: Map<String, String> = contextMessages.asSequence().flatMap { it.attachments }
             .filter { it.ok && it.kind != com.dshwatch.domain.model.AttachmentKinds.IMAGE }
             .associate { it.id to com.dshwatch.data.attachment.AttachmentStore.readText(it) }
-        var turns: List<ChatTurn> = fullSeq.drop(fromIndex).flatMap { it.toTurns(attachTexts) }
+        var turns: List<ChatTurn> = contextMessages.flatMap { it.toTurns(attachTexts) }
+        if (resume != null && resume.state != TaskState.QUEUED) {
+            val mode = if (replan) "根据已有结果重新制定计划" else "从最后一个已确认的步骤继续"
+            val uncertain = resume.pendingTool.takeIf { it.isNotBlank() }?.let { "工具 $it 的结果未确认，请先核实。" }.orEmpty()
+            val hint = "$mode。$uncertain 已完成的操作不要重复执行，无法确认时询问我。"
+            val last = turns.lastOrNull()
+            turns = if (last?.role == "user") turns.dropLast(1) + last.copy(content = last.content + "\n\n" + hint)
+                else turns + ChatTurn(role = "user", content = hint)
+        }
         /*
          * 续写：把那条半截回答作为最后一条 assistant 补进请求。
          *
@@ -1729,8 +1832,16 @@ class ChatEngine(
             )
         }
 
+        val task = if (agentOn && !fishScene && (resume != null || newUserMessage != null)) {
+            val initial = resume ?: AgentTask(requireNotNull(newUserMessage).id, conv.id,
+                userText.trim().take(72).ifBlank { "附件任务" }, provider.id, model, store.tasks.load().budget)
+            TaskRun(store.tasks, initial, provider)
+        } else null
+        suspend fun runRounds() {
         for (step in 1..maxSteps) {
             if (!currentCoroutineContext().isActive) break
+            task?.checkBudget()
+            task?.record(task.task.copy(state = TaskState.RUNNING, detail = "请求模型", rounds = task.task.rounds + 1))
             usedSteps = step
 
             // 插件路由：目前只有风神，首轮返回 persona + 收窄工具面，之后返回 null
@@ -1974,13 +2085,13 @@ class ChatEngine(
 
             titleAsked = true
             val initialBody = if (continuation != null && step == 1) continuation.content else ""
-            var result = streamStep(
+            var result = task.timed { streamStep(
                 request = request,
                 placeholder = placeholder,
                 perf = perf,
                 // 续写时把已有正文作为起点：否则界面会先清空再长回来
                 initialText = initialBody,
-            )
+            ) }
             _live.value = LiveDelta()
 
             /*
@@ -1997,6 +2108,11 @@ class ChatEngine(
             if (result.text.isBlank() && result.toolCalls.isEmpty() &&
                 result.failure == null && !result.stopped
             ) {
+                task?.let {
+                    val first = result.usage ?: TokenUsage(TokenEstimator.estimateTurns(trimmed) + TokenEstimator.estimate(roundPrompt), TokenEstimator.estimate(result.reasoning))
+                    it.record(it.task.charge(first, provider))
+                    it.checkBudget()
+                }
                 val baseMax = request.maxTokens.takeIf { it > 0 } ?: 1_024
                 val retryMax = maxOf(baseMax, (baseMax * 2).coerceIn(1_200, 8_192))
                 Logx.w(
@@ -2004,7 +2120,7 @@ class ChatEngine(
                     "这一轮正文为空（finish=${result.finishReason.ifBlank { "无" }}，" +
                         "思考 ${result.reasoning.length} 字），加大额度重试一次",
                 )
-                result = streamStep(
+                result = task.timed { streamStep(
                     request = request.copy(
                         maxTokens = retryMax,
                         systemPrompt = request.systemPrompt + DIRECT_ANSWER_HINT,
@@ -2012,7 +2128,7 @@ class ChatEngine(
                     placeholder = placeholder,
                     perf = perf,
                     initialText = initialBody,
-                )
+                ) }
                 _live.value = LiveDelta()
             }
 
@@ -2022,6 +2138,7 @@ class ChatEngine(
                 completion = TokenEstimator.estimate(result.text) + TokenEstimator.estimate(result.reasoning),
             )
 
+            task?.record(task.task.charge(effectiveUsage, provider))
             if (result.failure != null) {
                 failure = result.failure
                 finalize(
@@ -2157,6 +2274,8 @@ class ChatEngine(
             val pickedImages = mutableListOf<String>()
             val executed = executeTools(
                 calls = result.toolCalls,
+                task = task,
+                recovering = resume != null && resume.state != TaskState.QUEUED,
                 messageId = placeholder.id,
                 settings = settings,
                 registry = registry,
@@ -2255,6 +2374,38 @@ class ChatEngine(
 
             // 跑到兜底上限仍在要工具（正常任务到不了这里）
             if (step == maxSteps) awaitingMoreSteps = true
+        }
+        }
+
+        if (task == null) runRounds() else {
+            try {
+                runRounds()
+                currentCoroutineContext().ensureActive()
+                val last = _messages.value.lastOrNull { it.id == lastMessageId }
+                when {
+                    failure != null || last?.status == MessageStatus.ERROR -> task.status(TaskState.FAILED, "请求失败，可检查会话后继续")
+                    last?.status == MessageStatus.DONE && last.toolCalls.isEmpty() -> task.status(TaskState.DONE, "已收到最终回复")
+                    else -> task.status(TaskState.PAUSED, "执行暂停，请检查最近一步")
+                }
+            } catch (e: BudgetReached) {
+                val pending = _messages.value.lastOrNull { it.id == lastMessageId }
+                if (pending?.isStreaming == true) {
+                    val live = _live.value.takeIf { it.messageId == pending.id }
+                    finalize(conv.id, pending.id, live?.text.orEmpty(), live?.reasoning.orEmpty(),
+                        MessageStatus.STOPPED, null, e.reason)
+                }
+                task.status(TaskState.BUDGET, e.reason)
+                _banner.value = Banner("${e.reason}，可在任务中心调整预算后继续")
+            } catch (e: CancellationException) {
+                kotlinx.coroutines.withContext(NonCancellable) {
+                    if (e.message == "stop") task.status(TaskState.ABANDONED, "用户终止")
+                    else task.status(TaskState.PAUSED, "执行暂停，请检查最近一步")
+                }
+                throw e
+            } catch (e: Exception) {
+                task.status(TaskState.FAILED, "执行异常，请检查会话")
+                throw e
+            }
         }
 
         if (failure == null && awaitingMoreSteps) {
@@ -2448,6 +2599,7 @@ class ChatEngine(
             Logx.e(TAG, "流式异常", t)
         }
 
+        currentCoroutineContext().ensureActive()
         flush(force = true)
         return StepResult(
             text = textBuf.toString(),
@@ -2455,7 +2607,8 @@ class ChatEngine(
             toolCalls = calls.entries
                 .sortedBy { it.key }
                 .mapIndexed { ordinal, entry -> entry.value.toRecord(ordinal) }
-                .filter { it.name.isNotBlank() },
+                .filter { it.name.isNotBlank() }
+                .distinctBy { it.id },
             usage = usage,
             failure = failure,
             stopped = stopped,
@@ -2467,6 +2620,8 @@ class ChatEngine(
 
     private suspend fun executeTools(
         calls: List<ToolCallRecord>,
+        task: TaskRun?,
+        recovering: Boolean,
         messageId: String,
         settings: AppSettings,
         registry: ToolRegistry,
@@ -2548,12 +2703,17 @@ class ChatEngine(
                 continue
             }
 
-            if (needsApproval(settings, tool, args, mustConfirm)) {
+            task?.checkBudget(beforeTool = true)
+            if (recovering || needsApproval(settings, tool, args, mustConfirm)) {
+                task?.status(TaskState.APPROVAL, "等待授权 · ${tool.name}")
                 updateToolCall(
                     messageId,
                     call.copy(status = ToolStatus.AWAITING_APPROVAL, summary = summary),
                 )
-                when (awaitApproval(call, tool, summary, args)) {
+                val decision = awaitApproval(call, tool, summary, args)
+                currentCoroutineContext().ensureActive()
+                task?.status(TaskState.RUNNING, "已处理授权")
+                when (decision) {
                     ApprovalDecision.DENY -> {
                         deniedTools += tool.name
                         if (tool.name == "adb_shell") {
@@ -2598,12 +2758,15 @@ class ChatEngine(
                 }
             }
 
+            task?.record(task.task.copy(calls = task.task.calls + 1, pendingTool = tool.name,
+                state = if (tool.name == "ask_user") TaskState.INPUT else TaskState.RUNNING, detail = "执行 ${tool.name}"))
             updateToolCall(messageId, call.copy(status = ToolStatus.RUNNING, summary = summary))
+            currentCoroutineContext().ensureActive()
             runCatching { onToolStarted?.invoke(summary.ifBlank { tool.name }) }
             val startedAt = System.currentTimeMillis()
-            val result = runCatching { tool.execute(args, toolCtx) }
+            val result = runCatching { task.timed { tool.execute(args, toolCtx) } }
                 .getOrElse { t ->
-                    if (t is CancellationException) throw t
+                    if (t is CancellationException || t is BudgetReached) throw t
                     Logx.e(TAG, "工具 ${tool.name} 执行异常", t)
                     ToolResult.fail("执行异常：${t.javaClass.simpleName}: ${t.message}")
                 }
@@ -2624,6 +2787,8 @@ class ChatEngine(
             )
             out += rec
             updateToolCall(messageId, rec)
+            task?.record(task.task.copy(pendingTool = "", state = TaskState.RUNNING,
+                detail = tool.name + if (result.ok) " 已完成" else " 失败"))
         }
         return out
     }
@@ -2706,7 +2871,7 @@ class ChatEngine(
             val updated = list.toMutableList().also { it[idx] = message.copy(toolCalls = calls) }
             _messages.value = updated
             _conversation.value?.let { conv ->
-                persist(conv, updated)
+                if (idx == updated.lastIndex) store.saveToolTail(conv.id, updated[idx]) else persist(conv, updated)
             }
         }
     }
@@ -2736,6 +2901,7 @@ class ChatEngine(
         ioMutex.withLock {
             val current = _messages.value
             val idx = current.indexOfFirst { it.id == messageId }
+            if (_conversation.value?.id != conversationId || idx < 0) return@withLock
             val updated = if (idx >= 0) {
                 current.toMutableList().also {
                     val existing = it[idx]
