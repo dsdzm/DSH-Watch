@@ -1786,6 +1786,7 @@ class ChatEngine(
         }
         // 用户在这次任务里拒绝过的工具：后续同一工具不再弹窗，直接静默拒绝
         val deniedTools = mutableSetOf<String>()
+        val deferredCloud = mutableSetOf<String>()
         // 已经把「被拒绝」回灌给模型一次；如果再被拒一次就收手，避免无限循环
         var denialFedBack = false
 
@@ -1868,7 +1869,7 @@ class ChatEngine(
              * 这一层只是让提示词里的【可用工具】名单和 tools 数组保持一致，
              * 否则模型会从名单里读到它不能用的工具，然后反复尝试。
              */
-            val visibleTools = sceneTools.filter { it.name !in blockedNames }
+            val visibleTools = sceneTools.filter { it.name !in blockedNames && it.name !in deferredCloud }
             val allowed = overlay?.allowedTools
             val roundNames = if (allowed != null) {
                 visibleTools.filter { it.name in allowed }.map { it.name }
@@ -1896,6 +1897,10 @@ class ChatEngine(
                 if (agentOn) {
                     overlay?.promptSuffix?.takeIf { it.isNotBlank() }?.let { append("\n\n").append(it) }
                     append(roster)
+                    if ("run_script" in roundNames) {
+                        val local = listOfNotNull("js".takeIf { settings.allowJs }, "shell".takeIf { settings.allowShell })
+                        append("\n本地脚本：").append(if (settings.localExecEnabled && local.isNotEmpty()) local.joinToString() else "未启用，先用文件工具和静态检查")
+                    }
                 }
                 /*
                  * 画布是 UI 的输出格式，和「agent 开没开」无关：关掉工具也照样能画。
@@ -2280,6 +2285,7 @@ class ChatEngine(
                 settings = settings,
                 registry = registry,
                 deniedTools = deniedTools,
+                deferredCloud = deferredCloud,
                 sessionDir = conv.workDir,
                 blocked = blockedNames +
                     if (fishScene) emptySet() else FISH_TOOL_WHITELIST,
@@ -2626,6 +2632,7 @@ class ChatEngine(
         settings: AppSettings,
         registry: ToolRegistry,
         deniedTools: MutableSet<String>,
+        deferredCloud: MutableSet<String>,
         sessionDir: String,
         blocked: Set<String> = emptySet(),
         mustConfirm: Set<String> = emptySet(),
@@ -2645,6 +2652,12 @@ class ChatEngine(
             }
 
             val tool = registry.get(call.name)
+            if (call.name in deferredCloud) {
+                val skipped = call.copy(status = ToolStatus.SKIPPED, result = "云端任务尚未确认结束，本轮不再提交或查询，请向用户报告运行编号。")
+                out += skipped
+                updateToolCall(messageId, skipped)
+                continue
+            }
             /*
              * 插件禁用的工具在这里**硬拦**，而不是只靠「不下发」。
              *
@@ -2770,6 +2783,7 @@ class ChatEngine(
                     Logx.e(TAG, "工具 ${tool.name} 执行异常", t)
                     ToolResult.fail("执行异常：${t.javaClass.simpleName}: ${t.message}")
                 }
+            if (result.cloudPending) deferredCloud.addAll(listOf("cloud_build", "cloud_job"))
             if (result.ok && result.images.isNotEmpty()) {
                 images?.addAll(result.images)
             }

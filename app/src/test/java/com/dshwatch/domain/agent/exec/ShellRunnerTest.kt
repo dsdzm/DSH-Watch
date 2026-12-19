@@ -52,11 +52,12 @@ class ShellRunnerTest {
     }
 
     @Test
-    fun `script file is written into the scratch dir and cwd stays clean`() = runTest {
-        runner.run("echo x", tmp.root, limits())
+    fun `shell consumes stdin and cleans scratch files after exit`() = runTest {
+        val result = runner.run("read value\r\nprintf '%s' \"${'$'}value\"", tmp.root, limits(), stdin = "two words\n")
+        assertThat(result.stdout).isEqualTo("two words")
         val scratch = tmp.root.resolve(ShellRunner.SCRATCH_DIR)
         assertThat(scratch.isDirectory).isTrue()
-        assertThat(scratch.listFiles()!!.isNotEmpty()).isTrue()
+        assertThat(scratch.listFiles()!!).isEmpty()
     }
 
     @Test

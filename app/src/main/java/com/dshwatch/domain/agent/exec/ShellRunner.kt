@@ -63,6 +63,7 @@ class ShellRunner(private val shellPath: String = DEFAULT_SHELL) {
         workDir: File,
         limits: ExecLimits,
         args: List<String> = emptyList(),
+        stdin: String = "",
     ): ExecOutput = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
 
@@ -82,17 +83,19 @@ class ShellRunner(private val shellPath: String = DEFAULT_SHELL) {
         val scriptFile = File(scratch, "run-$id.sh")
         val outFile = File(scratch, "out-$id.txt")
         val errFile = File(scratch, "err-$id.txt")
-        scriptFile.writeText(script, Charsets.UTF_8)
+        val inputFile = File(scratch, "stdin-$id.txt")
 
         var proc: Process? = null
         try {
+            scriptFile.writeText(script.replace("\r\n", "\n"), Charsets.UTF_8)
+            if (stdin.isNotEmpty()) inputFile.writeText(stdin)
             val builder = ProcessBuilder(listOf(shellPath, scriptFile.absolutePath) + args)
                 .directory(workDir)
                 .redirectOutput(outFile)
                 .redirectError(errFile)
                 // stdin 必须显式关掉：默认是 PIPE 且永不关闭，脚本里一句 `cat` / `read x`
                 // 就会一直等输入，把整个超时窗口耗光
-                .redirectInput(File("/dev/null"))
+                .redirectInput(if (stdin.isEmpty()) File("/dev/null") else inputFile)
             builder.environment().apply {
                 clear()
                 putAll(cleanEnv(workDir, scratch))
@@ -143,8 +146,13 @@ class ShellRunner(private val shellPath: String = DEFAULT_SHELL) {
             ExecOutput.failure("执行 shell 失败：${e.message ?: e::class.simpleName}")
         } finally {
             // 协程被取消（用户停止）时也要收尸，别留孤儿进程
-            proc?.let { if (it.isAlive) it.destroyForcibly() }
+            proc?.let { if (it.isAlive) {
+                runCatching { killTreeByScript(scriptFile.absolutePath) }
+                it.destroyForcibly()
+            } }
             runCatching {
+                scriptFile.delete()
+                inputFile.delete()
                 outFile.delete()
                 errFile.delete()
             }

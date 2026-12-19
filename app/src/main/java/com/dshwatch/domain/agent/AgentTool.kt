@@ -56,6 +56,8 @@ data class ToolResult(
      * OpenAI 协议的 `role=tool` 消息不能带图，只能这么做。
      */
     val images: List<String> = emptyList(),
+    /** 本轮已提交或查询过未完成的云端任务，禁止模型继续轮询。 */
+    val cloudPending: Boolean = false,
 ) {
     companion object {
         fun ok(text: String, artifact: String = "") = ToolResult(true, text, artifact)

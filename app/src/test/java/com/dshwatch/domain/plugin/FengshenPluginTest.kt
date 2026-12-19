@@ -66,7 +66,7 @@ class FengshenPluginTest {
 
         assertThat(overlay).isNotNull()
         assertThat(overlay!!.allowedTools).containsExactly(
-            "read_file", "write_file", "edit_file", "run_script",
+            "glob", "grep", "read_file", "write_file", "edit_file", "run_script",
         )
         assertThat(overlay.promptSuffix).contains("修复")
     }

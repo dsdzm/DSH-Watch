@@ -7,6 +7,8 @@ import com.dshwatch.domain.agent.ToolResult
 import com.dshwatch.domain.agent.ToolSafety
 import com.dshwatch.domain.agent.cloud.ArtifactInfo
 import com.dshwatch.domain.agent.cloud.CloudPayload
+import com.dshwatch.domain.agent.cloud.CloudPlan
+import com.dshwatch.domain.agent.cloud.awaitCloudRun
 import com.dshwatch.domain.agent.cloud.CloudRunRecord
 import com.dshwatch.domain.agent.cloud.CloudTargets
 import com.dshwatch.domain.agent.cloud.GitHubApi
@@ -49,33 +51,19 @@ object CloudTools {
 
     fun all(): List<AgentTool> = listOf(CloudBuildTool, CloudJobTool)
 
-    /**
-     * 轮询间隔。
-     *
-     * 演进过程：8 秒 → 60 秒 → 90 秒。每次都是同一个理由的更彻底版本：
-     * 一次构建本来就要 3–8 分钟，而 Actions 的状态变化粒度就是分钟级 ——
-     * 排队 → running → success，中间那些秒级查询拿到的永远是"还在跑"。
-     *
-     * 算笔账：8 分钟的构建，8 秒一次是 60 次 API 调用，90 秒一次约 5 次。
-     * 手表上每次请求都要经蓝牙/WiFi 唤醒 CPU，这部分耗电与信息量完全不成比例；
-     * 而且频繁打同一端点容易撞上 GitHub 的二级速率限制，触发后要等更久。
-     *
-     * 90 而不是 60：云端构建的耗时提示本来就在 UI 上（3–8 分钟），
-     * 用户不会盯着秒级变化；多出的 30 秒只影响"刚好错过状态切换"那一次查询，
-     * 换来的是查询次数再降三分之一。
-     */
-    private const val POLL_INTERVAL_MS = 90_000L
+    private fun pending(record: CloudRunRecord) = ToolResult(true,
+        formatRun(record) + "\nhttps://github.com/${record.repo}/actions/runs/${record.runId}\n尚未确认结束，已停止等待。请报告编号，勿重复提交或轮询。",
+        cloudPending = true)
 
     object CloudBuildTool : AgentTool {
         override val name = "cloud_build"
         override val description =
-            "在**云端 GitHub Actions** 跑 workflow，做本地做不到的编译（APK、gcc、JVM、Go、Rust）。工作目录自动上传，命令里直接引用文件名。" +
-            "模板二选一：`dsh-run.yml` 跑任意命令（inputs.command，基础 Ubuntu，**无 JDK/Android SDK**，产物写 `dsh-out/`）；`dsh-build.yml` 编本项目 APK（带 JDK17+SDK，参数 variant=debug|release，可传 extra_tasks，**不接受 command**）。要编 Android 只能用后者。" +
-            "默认触发后立刻返回，用 `cloud_job(status/logs/artifacts)` 跟进；要等结果才传 wait=true（≤timeout_sec，默认 300s）。代码会上传到你的仓库，每次都会请求确认。"
+            "GitHub Actions 编译。选 preset 或自定义 workflow+inputs。Android 用仓库源码，通用命令上传工作文件，产物写 dsh-out/。需确认，默认自动等待，勿轮询。"
         override val safety = ToolSafety.NETWORK
         override val parameters = Schema.obj(
             properties = mapOf(
-                "workflow" to Schema.str("workflow 文件名，如 dsh-run.yml；留空用设置里的默认值"),
+                "preset" to Schema.str("android_check 含测试和 Debug，web_dist 构建 dist，cpp 编译 main.cpp", CloudPlan.presets.keys.toList()),
+                "workflow" to Schema.str("自定义模板文件名"),
                 "ref" to Schema.str("分支名，留空用设置里的默认值（通常是 main）"),
                 /*
                  * 必须是 strMap 而不是 obj。
@@ -85,16 +73,13 @@ object CloudTools {
                  * 模型只能出默认的 debug 包。strMap 放行任意字符串键。
                  */
                 "inputs" to Schema.strMap(
-                    "workflow 参数：dsh-run.yml 用 command；dsh-build.yml 用 variant=debug|release、extra_tasks。"
+                    "dsh-run.yml 用 command，完整 Node 可加 node_version='22'，如 npm ci && npm test。dsh-build.yml 用 variant=debug|release、extra_tasks。"
                 ),
                 "files" to Schema.arr(
-                    "要一起上传的工作目录文件（相对路径，如 main.py、src/app.py）。" +
-                        "留空则自动打包整个工作目录（已排除工具自建的临时目录）。" +
-                        "打包后超出云端长度上限时，用这个参数只挑必要的文件。"
+                    "上传的相对路径，默认打包工作目录"
                 ),
                 "wait" to Schema.bool(
-                    "是否阻塞等待运行结束（默认 false：触发即返回；" +
-                        "构建类任务不要等，用 cloud_job 查进度）"
+                    "默认等待，仅要求提交时传 false"
                 ),
                 "timeout_sec" to Schema.int("wait=true 时的等待上限秒数，留空用设置里的值", min = 30, max = 3600),
                 "collect_artifacts" to Schema.bool("结束后是否下载产物到工作目录（默认 true）"),
@@ -127,17 +112,20 @@ object CloudTools {
                 )
             }
 
-            val workflow = CloudTargets
-                .normalizeWorkflow(args.strOf("workflow") ?: settings.cloudWorkflowFile)
+            val preset = args.strOf("preset")
+            val plan = try {
+                CloudPlan.select(preset, args.strOf("workflow"), settings.cloudWorkflowFile, readInputs(args))
+            } catch (e: IllegalArgumentException) { return ToolResult.fail(e.message.orEmpty()) }
+            val workflow = CloudTargets.normalizeWorkflow(plan.workflow)
                 ?: return ToolResult.fail(
                     "workflow 要写文件名，例如 dsh-run.yml（不要写 .github/workflows/ 完整路径）。"
                 )
             val ref = args.strOf("ref") ?: settings.cloudRef
-            val wait = args.boolOf("wait", default = false)
-            val collect = args.boolOf("collect_artifacts", default = true)
+            val wait = args.boolOf("wait", default = true)
+            val collect = args.boolOf("collect_artifacts", default = plan.collect)
             val timeoutSec = (args.intOf("timeout_sec") ?: settings.cloudPollTimeoutSec)
                 .coerceIn(30, 3_600)
-            val inputs = readInputs(args).toMutableMap()
+            val inputs = plan.inputs.toMutableMap()
             val command = inputs["command"].orEmpty()
 
             // 先问清楚这个 workflow 到底接受哪些参数。
@@ -147,7 +135,13 @@ object CloudTools {
             // 422 `Unexpected inputs provided: ["command"]` —— 而这句话不会告诉你
             // "这个模板压根不接命令"，看起来像"分支名不对"（真机上就是这么撞的）。
             val accepted = runCatching { api.workflowInputs(repo, workflow, ref) }.getOrNull()
-            val acceptsCommand = accepted == null || "command" in accepted
+            if (inputs.containsKey("node_version") && accepted != null && "node_version" !in accepted) {
+                return ToolResult.fail("该模板尚不支持指定 Node.js 版本，请更新 dsh-run.yml 模板，或省略 node_version 并在命令中先检查 node -v。")
+            }
+            if (preset != null && accepted != null && !accepted.containsAll(inputs.keys)) {
+                return ToolResult.fail("当前模板不支持 $preset 所需参数，请更新 $workflow")
+            }
+            val acceptsCommand = accepted?.contains("command") ?: (workflow != "dsh-build.yml")
 
             if (!acceptsCommand) {
                 if (command.isNotBlank()) {
@@ -195,16 +189,12 @@ object CloudTools {
             val droppedKeys = inputs.keys - finalInputs.keys
 
             return try {
-                // 分两步探：仓库 → workflow。
-                // 合成一步的话这两种失败在 GitHub 那边给的响应体一模一样，
-                // 只能挤出一句含糊的"找不到"，把排查带到错的方向（真机就是这么踩的）
-                val repoProbe = api.probeRepo(repo)
-                if (!repoProbe.ok) {
-                    return ToolResult.fail(repoProbe.message)
-                }
-                val workflowProbe = api.probeWorkflow(repo, workflow)
-                if (!workflowProbe.ok) {
-                    return ToolResult.fail(
+                // 模板已经可读时无需重复探测，失败时才分步诊断仓库和工作流。
+                if (accepted == null) {
+                    val repoProbe = api.probeRepo(repo)
+                    if (!repoProbe.ok) return ToolResult.fail(repoProbe.message)
+                    val workflowProbe = api.probeWorkflow(repo, workflow)
+                    if (!workflowProbe.ok) return ToolResult.fail(
                         "仓库 $repo 的 workflow 不可用：${workflowProbe.message}" +
                             "若模板还没安装，可在「设置 → 执行与编译 → 安装 workflow 模板」里一键安装。"
                     )
@@ -220,38 +210,24 @@ object CloudTools {
                 val runId = api.dispatch(repo, workflow, ref, finalInputs)
 
                 val located = if (runId != null) {
-                    runCatching { api.getRun(repo, runId) }.getOrNull()
+                    CloudRunRecord(runId, repo, workflow, ref = ref, startedAt = triggeredAt, status = "queued")
                 } else {
                     locateRun(api, repo, ref, workflow, baselineId, triggeredAt)
                 }
 
                 if (located == null) {
-                    return ToolResult.fail(locateFailedMessage(api, repo, workflow, baselineId))
+                    return ToolResult(false, locateFailedMessage(api, repo, workflow, baselineId), cloudPending = true)
                 }
 
                 ctx.cloudRuns?.put(ctx.sessionDir, located)
 
-                if (!wait) {
-                    return ToolResult.ok(
-                        "已在云端触发 `$workflow`（分支 $ref），**没有阻塞等待**。\n" +
-                            formatRun(located) +
-                            "\n运行页：https://github.com/$repo/actions/runs/${located.runId}\n" +
-                            "首次构建要下 Gradle 依赖，通常 5～10 分钟。稍后用 " +
-                            "cloud_job(action=status) 查进度，action=logs 看日志，" +
-                            "action=artifacts 下载产物。"
-                    )
-                }
+                if (!wait && !located.settled) return pending(located)
 
-                val record = pollUntilSettled(api, repo, located, timeoutSec)
+                val record = awaitCloudRun(located, timeoutSec) { api.getRun(repo, located.runId) }
                 ctx.cloudRuns?.put(ctx.sessionDir, record)
 
                 if (!record.settled) {
-                    return ToolResult.ok(
-                        "等待 ${timeoutSec} 秒后仍未结束，已停止等待（**任务还在云端继续跑**）。\n" +
-                            formatRun(record) +
-                            "\n稍后用 cloud_job(action=status) 查询结果；" +
-                            "如果它跑飞了，用 cloud_job(action=cancel) 取消。"
-                    )
+                    return pending(record)
                 }
 
                 val text = StringBuilder()
@@ -270,8 +246,8 @@ object CloudTools {
                 }
 
                 var artifactPath: String? = null
-                if (collect) {
-                    val result = collectArtifacts(api, repo, record, ctx)
+                if (collect && record.conclusion == "success") {
+                    val result = collectArtifacts(api, repo, record, ctx, primaryOnly = true)
                     if (result != null) {
                         text.append('\n').append(result.first).append('\n')
                         artifactPath = result.second
@@ -309,19 +285,24 @@ object CloudTools {
          */
         private fun readInputs(args: JsonObject): Map<String, String> = args.stringMapOf("inputs")
 
-        override fun summarize(args: JsonObject): String =
-            (args.strOf("workflow") ?: "默认模板") + " · " + (args.strOf("ref") ?: "默认分支")
+        override fun summarize(args: JsonObject): String {
+            val name = args.strOf("preset") ?: args.strOf("workflow") ?: "默认模板"
+            val source = when {
+                name.startsWith("android_") || name == "dsh-build.yml" -> "构建仓库源码"
+                else -> "可能上传工作目录"
+            }
+            return "$name · $source · " + (args.strOf("ref") ?: "默认分支")
+        }
     }
 
     object CloudJobTool : AgentTool {
         override val name = "cloud_job"
         override val description =
-            "管理云端运行：status 看状态与各步骤结论 / logs 看日志末尾 / artifacts 下载产物 / cancel 取消。" +
-                "run_id 留空时用当前会话最近一次触发的运行。"
+            "接续云端任务用 wait 自动等待，status 单次查看，logs 日志，artifacts 下载，cancel 取消。勿循环查询。"
         override val safety = ToolSafety.NETWORK
         override val parameters = Schema.obj(
             properties = mapOf(
-                "action" to Schema.str("要做什么", enum = listOf("status", "logs", "artifacts", "cancel")),
+                "action" to Schema.str("操作", enum = listOf("wait", "status", "logs", "artifacts", "cancel")),
                 "run_id" to Schema.str("运行 id；留空用本会话最近一次"),
                 "tail_lines" to Schema.int("logs 时返回末尾多少行，默认 100，上限 500", min = 10, max = 500),
             ),
@@ -330,11 +311,11 @@ object CloudTools {
 
         override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
             val action = args.strOf("action")?.lowercase()
-                ?: return ToolResult.fail("缺少 action 参数，可选：status / logs / artifacts / cancel。")
+                ?: return ToolResult.fail("缺少 action 参数，可选：wait / status / logs / artifacts / cancel。")
             // 先校验动作，再去找 run —— 参数写错时应该立刻说清楚，
             // 而不是先报一句"找不到运行记录"把人带偏
             if (action !in ACTIONS) {
-                return ToolResult.fail("不支持的 action：$action。可选：status / logs / artifacts / cancel。")
+                return ToolResult.fail("不支持的 action：$action。可选：wait / status / logs / artifacts / cancel。")
             }
 
             val api = ctx.github ?: return ToolResult.fail("云端编译不可用（当前环境没有 GitHub 通道）。")
@@ -345,22 +326,32 @@ object CloudTools {
                         "要写成 owner/repo，例如 dsdzm/DSH-Watch。"
                 )
 
-            // 本会话没有记录时，退回到"该 workflow 最近的一次运行"——
-            // 这样即使 cloud_build 那一步定位失败了，用户仍然能接着看状态和日志，
-            // 而不是只能干等（旧版本就是在这里又报一次"找不到记录"）
-            val runId = args.strOf("run_id")?.trim()?.toLongOrNull()
-                ?: ctx.cloudRuns?.latest(ctx.sessionDir)?.runId
-                ?: runCatching { api.latestRunId(repo, settings.cloudWorkflowFile) }.getOrNull()
-                ?: return ToolResult.fail(
-                    "找不到可用的运行记录：本会话没有触发过，该 workflow 也没有任何历史运行。" +
-                        "先用 cloud_build 触发一次，或用 run_id 明确指定。"
-                )
+            if (!settings.cloudBuildEnabled) return ToolResult.fail("云端编译未开启")
+            val runId = if ("run_id" in args) args.strOf("run_id")?.trim()?.toLongOrNull()?.takeIf { it > 0 }
+                ?: return ToolResult.fail("请提供有效的 run_id")
+            else ctx.cloudRuns?.list(ctx.sessionDir)?.lastOrNull { it.repo.equals(repo, true) }?.runId
+                ?: return ToolResult.fail("本会话没有该仓库的 cloud_build 记录，请明确指定 run_id。")
 
             return try {
+                if (action == "logs" || action == "artifacts") {
+                    val known = ctx.cloudRuns?.findByRunId(ctx.sessionDir, runId)
+                    if (known?.settled != true || !known.repo.equals(repo, true)) {
+                        val current = api.getRun(repo, runId)
+                        ctx.cloudRuns?.put(ctx.sessionDir, current)
+                        if (!current.settled) return pending(current)
+                    }
+                }
                 when (action) {
-                    "status" -> {
-                        val record = api.getRun(repo, runId)
+                    "status", "wait" -> {
+                        val initial = api.getRun(repo, runId)
+                        val record = if (action == "status") initial else awaitCloudRun(initial, settings.cloudPollTimeoutSec.coerceIn(30, 3600)) {
+                            api.getRun(repo, runId)
+                        }
                         ctx.cloudRuns?.put(ctx.sessionDir, record)
+                        if (!record.settled) return pending(record)
+                        if (action == "wait" && record.conclusion != "success") {
+                            return ToolResult.fail(formatRun(record) + "\n" + latestJobLogTail(api, repo, runId, 80).orEmpty())
+                        }
                         val jobs = runCatching { api.listJobs(repo, runId) }.getOrDefault(emptyList())
                         ToolResult.ok(formatRun(record) + "\n" + formatJobs(jobs))
                     }
@@ -402,11 +393,11 @@ object CloudTools {
                     else -> ToolResult.fail("不支持的 action：$action。")
                 }
             } catch (e: GitHubException) {
-                ToolResult.fail("查询失败：${e.message}")
+                ToolResult(false, "查询 #$runId 失败：${e.message}，本轮停止查询。", cloudPending = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ToolResult.fail("查询出错：${e.message ?: e::class.simpleName}")
+                ToolResult(false, "查询 #$runId 出错：${e.message ?: e::class.simpleName}，本轮停止查询。", cloudPending = true)
             }
         }
 
@@ -477,28 +468,13 @@ object CloudTools {
             }
         }
         return "已触发 $workflow，但没能定位到对应的运行记录。\n$detail" +
-            "可以用 cloud_job(action=status) 查看该 workflow 最近一次的状态。"
+            "请核对 GitHub 运行编号，后续指定 run_id。不要重复触发。"
     }
 
     /** 手表上显示不了长日期，够用即可 */
     private fun formatTime(ms: Long): String =
         if (ms <= 0) "时间未知"
         else SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(ms))
-
-    private suspend fun pollUntilSettled(
-        api: GitHubApi,
-        repo: String,
-        initial: CloudRunRecord,
-        timeoutSec: Int,
-    ): CloudRunRecord {
-        var record = initial
-        val deadline = System.currentTimeMillis() + timeoutSec * 1000L
-        while (!record.settled && System.currentTimeMillis() < deadline) {
-            delay(POLL_INTERVAL_MS)
-            record = runCatching { api.getRun(repo, record.runId) }.getOrElse { record }
-        }
-        return record
-    }
 
     private suspend fun latestJobLogTail(api: GitHubApi, repo: String, runId: Long, lines: Int): String? {
         val jobs = runCatching { api.listJobs(repo, runId) }.getOrDefault(emptyList())
@@ -518,8 +494,9 @@ object CloudTools {
         repo: String,
         record: CloudRunRecord,
         ctx: ToolContext,
+        primaryOnly: Boolean = false,
     ): Pair<String, String?>? {
-        val artifacts = api.listArtifacts(repo, record.runId)
+        val artifacts = api.listArtifacts(repo, record.runId).filterNot { primaryOnly && it.name == "gradle-profile" }
         if (artifacts.isEmpty()) return null
 
         val sessionDir = File(ctx.workspace.rootDir(), ctx.sessionDir)
@@ -534,17 +511,21 @@ object CloudTools {
                     text.append("- ${artifact.name}（已过期，GitHub 上保留期到了）\n")
                     return@forEach
                 }
-                val zip = File(baseDir, "${artifact.name}.zip")
-                runCatching {
-                    api.downloadArtifact(repo, artifact.id, zip)
-                }.onFailure { e ->
-                    text.append("- ${artifact.name}：下载失败（${e.message ?: "未知原因"}）\n")
-                    return@onFailure
-                }
-
+                baseDir.mkdirs()
+                val zip = File.createTempFile("download-", ".zip", baseDir)
                 val outDir = File(baseDir, artifact.name)
-                val files = runCatching { unzip(zip, outDir) }.getOrDefault(emptyList())
-                zip.delete()
+                val files = try {
+                    require(outDir.canonicalFile.parentFile == baseDir.canonicalFile)
+                    api.downloadArtifact(repo, artifact.id, zip)
+                    unzip(zip, outDir)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    text.append("- ${artifact.name}：下载失败（${e.message ?: "未知原因"}）\n")
+                    return@forEach
+                } finally {
+                    zip.delete()
+                }
                 text.append("- ${artifact.name}（${files.size} 个文件，${humanSize(artifact.sizeBytes)}）")
                 text.append(" → 已放到 `$ARTIFACT_DIR/${artifact.name}/`\n")
 
@@ -647,5 +628,5 @@ object CloudTools {
 
     internal const val ARTIFACT_DIR = "artifacts"
 
-    private val ACTIONS = setOf("status", "logs", "artifacts", "cancel")
+    private val ACTIONS = setOf("wait", "status", "logs", "artifacts", "cancel")
 }

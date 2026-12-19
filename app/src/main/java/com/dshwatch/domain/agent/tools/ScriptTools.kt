@@ -9,6 +9,7 @@ import com.dshwatch.domain.agent.exec.ExecGuard
 import com.dshwatch.domain.agent.exec.ExecLimits
 import com.dshwatch.domain.agent.exec.ExecOutput
 import com.dshwatch.domain.agent.exec.JsRunner
+import com.dshwatch.domain.agent.exec.JsProject
 import com.dshwatch.domain.agent.exec.ShellRunner
 import com.dshwatch.domain.agent.intOf
 import com.dshwatch.domain.agent.rawStrOf
@@ -66,10 +67,7 @@ object ScriptTools {
         override val name = "run_script"
 
         override val description =
-            "在当前工作目录真的执行脚本，返回退出码、stdout、stderr。" +
-            "language=shell：真实 sh（管道、重定向、grep/sed/awk）；js：ES6，**不支持 async/await**，无 DOM/fetch。脚本自动包进函数体，可 `return` 交结果（会打印）或用 console.log/print。" +
-            "**没有 python / node / java / gcc**，两种语言不能互相调用；要跑这些用 cloud_build。验证「真的能跑、结果对不对」用它；只查语法用 build_project（更快、零风险）。" +
-            "每次执行都会请用户确认；可读写工作目录、可联网，但没有 root。"
+            "项目内执行并返回退出码、输出。js 支持 require('fs'/'path'/'assert')、相对 JS/JSON 模块、process.argv、return。同步 UTF-8 文件批量修改在成功后保存，断言失败丢弃。无 npm/async/DOM。shell 为设备 sh，需授权，写入立即生效。"
         override val safety = ToolSafety.WRITE
         override val parameters = Schema.obj(
             properties = mapOf(
@@ -77,14 +75,14 @@ object ScriptTools {
                     "执行语言",
                     enum = listOf("shell", "js"),
                 ),
-                "code" to Schema.str(
-                    "脚本正文。不要写成文件路径 —— 这里直接放源码；" +
-                        "需要多文件就先用 write_file 建好，再用 shell 调用。"
-                ),
+                "code" to Schema.str("内联源码，与 file 二选一"),
+                "file" to Schema.str("已有入口文件，相对 cwd"),
+                "cwd" to Schema.str("项目内子目录，默认项目根"),
+                "stdin" to Schema.str("标准输入，JS 用 fs.readFileSync(0,'utf8')"),
                 "args" to Schema.arr("传给脚本的位置参数（shell 的 $1/$2，js 的全局 args 数组）"),
                 "timeout_sec" to Schema.int("超时秒数，1..120，默认取设置里的值", min = 1, max = 120),
             ),
-            required = listOf("language", "code"),
+            required = listOf("language"),
         )
 
         override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
@@ -100,11 +98,11 @@ object ScriptTools {
                 )
             }
 
-            val code = args.rawStrOf("code")?.takeIf { it.isNotBlank() }
-                ?: return ToolResult.fail(
-                    "缺少 code 参数。这里要放**脚本源码正文**，不是文件路径；" +
-                        "如果你只想验证某个已存在的文件，用 language=shell 执行它。"
-                )
+            val inline = args.rawStrOf("code")?.takeIf { it.isNotBlank() }
+            val entry = args.strOf("file")?.takeIf { it.isNotBlank() }
+            if ((inline == null) == (entry == null)) return ToolResult.fail("请提供 code 源码或 file 入口文件，二选一。")
+            val stdin = args.rawStrOf("stdin").orEmpty()
+            if (stdin.length > 65536) return ToolResult.fail("标准输入最多 65536 字符")
 
             val settings = ctx.settings()
             val gate = checkEnabled(language, settings)
@@ -118,13 +116,14 @@ object ScriptTools {
                 maxChars = settings.execMaxOutputChars.coerceIn(1_000, 60_000),
             )
 
-            val workDir = File(ctx.workspace.rootDir(), ctx.sessionDir)
-            if (!workDir.isDirectory) {
-                return ToolResult.fail(
-                    "会话工作目录不存在：${ctx.workspace.rootDir().name}/${ctx.sessionDir}。" +
-                        "先写一个文件（write_file）会把目录建出来，或者换用工作空间根目录。"
-                )
-            }
+            val workspace = ctx.workspace.rootDir().canonicalFile
+            val root = File(workspace, ctx.sessionDir).toPath().normalize().toFile()
+            if (root != root.canonicalFile || !root.toPath().startsWith(workspace.toPath()) || !(root.isDirectory || root.mkdirs()))
+                return ToolResult.fail("会话工作目录不可用")
+            val cwd = args.strOf("cwd") ?: "."
+            val workDir = runCatching { JsProject(root, root).file(cwd) }.getOrNull()
+                ?.takeIf { it.isDirectory } ?: return ToolResult.fail("cwd 必须是项目内已有目录")
+            val project = JsProject(root, workDir, stdin)
 
             // 全局只允许一个脚本：手表 CPU 小，两个失控脚本叠加会让设备卡到没法操作
             val guard = ExecGuard.shared
@@ -135,24 +134,31 @@ object ScriptTools {
                 )
             }
 
-            val before = runCatching {
+            val before = if (language == "js") emptySet() else runCatching {
                 ctx.workspace.listFilesRecursive(ctx.sessionDir).filter { !it.isDir }.map { it.path }.toSet()
             }.getOrDefault(emptySet())
 
             var keepGate = false
             try {
+                val code = inline ?: project.read(project.file(requireNotNull(entry))).removePrefix("\uFEFF")
                 val output = when (language) {
-                    "shell" -> shellRunner().run(code, workDir, limits, scriptArgs)
-                    else -> js.run(code, limits, scriptArgs)
+                    "shell" -> shellRunner().run(code, workDir, limits, scriptArgs, stdin)
+                    else -> js.run(if (code.startsWith("#!")) "//" + code else code, limits, scriptArgs, project, entry ?: "script.js")
                 }
                 if (output.stillRunning) keepGate = true
 
-                val artifact = if (output.ok) {
+                val artifact = if (output.ok && language == "js") {
+                    ctx.workspace.commitProject(root, project.directories, project.writes, project.originals)
+                    project.writes.keys.maxByOrNull { it.length() }?.relativeTo(workspace)?.invariantSeparatorsPath
+                } else if (output.ok) {
                     detectArtifact(ctx, before)
                 } else {
                     null
                 }
-                val text = formatExecOutput(language, output, ctx.sessionDir)
+                val text = formatExecOutput(language, output, workDir.relativeTo(workspace).invariantSeparatorsPath) +
+                    if (language != "js" || output.stillRunning || project.writes.isEmpty()) "" else
+                        (if (output.ok) "已保存" else "未保存") + " ${project.writes.size} 个文件 · " +
+                            project.writes.keys.take(8).joinToString { it.relativeTo(root).invariantSeparatorsPath }.take(420)
                 return if (output.ok) {
                     ToolResult.ok(text, artifact.orEmpty())
                 } else {
@@ -206,6 +212,7 @@ object ScriptTools {
 
         override fun summarize(args: JsonObject): String {
             val lang = args.strOf("language") ?: "?"
+            args.strOf("file")?.let { return "$lang · ${it.take(100)}" }
             val lines = args.rawStrOf("code")?.lines()?.size ?: 0
             return "$lang · $lines 行"
         }

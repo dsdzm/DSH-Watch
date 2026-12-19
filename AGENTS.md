@@ -229,6 +229,8 @@ POST ?a=register ?a=login ?a=logout ?a=me ?a=submit ?a=like ?a=comment
 
 ## 5. 发版
 
+完成 Android App 功能或修复后，默认按 §5.3 跑全量单测、构建签名 Release APK、上传到 GitHub Releases 测试通道，并核对远端资产与本地 APK 的大小和 SHA-256。用户另有发布要求时，以当次要求为准。
+
 ### 5.1 版本号
 
 - `1.24.2` 里 `1.24` 是大版本，`.2` 是小版本。

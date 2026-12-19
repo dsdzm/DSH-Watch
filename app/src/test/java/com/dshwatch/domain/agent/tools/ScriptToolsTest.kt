@@ -43,6 +43,85 @@ class ScriptToolsTest {
     }
 
     @Test
+    fun `read range starts at grep line and preserves indentation`() = runTest {
+        val ctx = context(AppSettings())
+        ctx.workspace.write("sample.js", "first\n  second\n  third\nlast")
+        val result = WorkspaceTools.ReadFileTool.execute(buildJsonObject {
+            put("path", "sample.js"); put("start_line", 2); put("limit", 2)
+        }, ctx)
+        assertThat(result.content).isEqualTo("  second\n  third\n[下一行 4]")
+    }
+
+    @Test
+    fun `concurrent manual edit prevents replacement of the whole batch`() = runTest {
+        val ctx = context(AppSettings())
+        val root = ctx.workspace.rootDir().canonicalFile
+        val original = root.resolve("sample.js").apply { writeText("first") }
+        val project = com.dshwatch.domain.agent.exec.JsProject(root, root)
+        project.read(original)
+        original.writeText("other")
+        val result = runCatching {
+            ctx.workspace.commitProject(root, emptySet(), mapOf(original to "changed"), project.originals)
+        }
+        assertThat(result.exceptionOrNull()?.message).contains("已改变")
+        assertThat(original.readText()).isEqualTo("other")
+    }
+
+    @Test
+    fun `batch edit validates all files before writing without script permission`() = runTest {
+        val ctx = context(AppSettings(localExecEnabled = false)).withSession("project")
+        val root = ctx.workspace.rootDir().resolve("project").apply { mkdirs() }
+        for (name in listOf("a.js", "b.js")) root.resolve(name).writeText("old")
+        fun edits(second: String) = buildJsonObject {
+            put("edits", kotlinx.serialization.json.buildJsonArray {
+                for ((file, before) in listOf("a.js" to "old", "b.js" to second)) add(buildJsonObject {
+                    put("path", file); put("old_string", before); put("new_string", "updated")
+                })
+            })
+        }
+        assertThat(WorkspaceTools.EditFileTool.execute(edits("missing"), ctx).ok).isFalse()
+        assertThat(root.resolve("a.js").readText()).isEqualTo("old")
+        assertThat(WorkspaceTools.EditFileTool.execute(edits("old"), ctx).ok).isTrue()
+        assertThat(root.resolve("a.js").readText()).isEqualTo("updated")
+        assertThat(root.resolve("b.js").readText()).isEqualTo("updated")
+    }
+
+    @Test
+    fun `one project call edits two files loads modules and verifies results`() = runTest {
+        val ctx = context(AppSettings(localExecEnabled = true, allowJs = true)).withSession("progress/project")
+        val result = ScriptTools.RunScriptTool.execute(args("js", """
+            const fs=require('node:fs'), path=require('path'), assert=require('assert');
+            fs.writeFileSync('src/config.json', JSON.stringify({factor:3}));
+            fs.writeFileSync(path.join('src','calc.js'), "module.exports=function(n){return n*require('./config').factor}");
+            assert.strictEqual(require('./src/calc')(7),21);
+            return fs.readdirSync('src').join(',');
+        """.trimIndent()), ctx)
+        assertThat(result.content).contains("calc.js,config.json")
+        assertThat(result.ok).isTrue()
+        val root = ctx.workspace.rootDir().resolve(ctx.sessionDir)
+        assertThat(root.resolve("src/calc.js").isFile).isTrue()
+        root.resolve("test.js").writeText("return require('./src/calc')(Number(require('fs').readFileSync(0,'utf8')))")
+        val entry = ScriptTools.RunScriptTool.execute(buildJsonObject {
+            put("language", "js"); put("file", "../test.js"); put("cwd", "src"); put("stdin", "8")
+        }, ctx)
+        assertThat(entry.content).contains("24")
+        assertThat(entry.ok).isTrue()
+    }
+
+    @Test
+    fun `failed checks discard edits and project reads stay within session`() = runTest {
+        val ctx = context(AppSettings(localExecEnabled = true, allowJs = true)).withSession("test")
+        val root = ctx.workspace.rootDir().resolve("test").apply { mkdirs() }
+        root.resolve("original").writeText("good")
+        val result = ScriptTools.RunScriptTool.execute(args("js", "require('fs').writeFileSync('original','bad'); require('assert').strictEqual(1,2)"), ctx)
+        assertThat(result.ok).isFalse()
+        assertThat(result.content).contains("未保存")
+        assertThat(root.resolve("original").readText()).isEqualTo("good")
+        assertThat(ScriptTools.RunScriptTool.execute(args("js", "return require('fs').readFileSync('../outside')"), ctx).ok).isFalse()
+        assertThat(ScriptTools.RunScriptTool.execute(args("js", "return typeof Packages"), ctx).content).doesNotContain("object")
+    }
+
+    @Test
     fun `refuses when local execution is off and says where to turn it on`() = runTest {
         val ctx = context(AppSettings(localExecEnabled = false))
         val result = ScriptTools.RunScriptTool.execute(args("shell"), ctx)

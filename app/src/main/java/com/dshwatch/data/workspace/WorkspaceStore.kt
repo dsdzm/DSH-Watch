@@ -139,6 +139,65 @@ class WorkspaceStore(
         }
     }
 
+    /** Validate the whole pending set before replacing any project files. */
+    internal suspend fun commitProject(
+        project: File,
+        dirs: Set<File>,
+        changes: Map<File, String>,
+        originals: Map<File, ByteArray?>,
+    ) = withContext(io) {
+        if (dirs.isEmpty() && changes.isEmpty()) return@withContext
+        mutex.withLock {
+            require(project.canonicalFile == project && project.toPath().startsWith(root.canonicalFile.toPath()))
+            for (f in dirs + changes.keys) {
+                require(f.canonicalFile == f && f.toPath().startsWith(project.toPath()) &&
+                    !java.nio.file.Files.isSymbolicLink(f.toPath())) { "路径已变化，请重新检查项目" }
+            }
+            for (f in changes.keys) {
+                val original = originals[f]
+                check(f in originals && if (original == null) !f.exists() else
+                    f.isFile && f.length() <= MAX_FILE_BYTES && original.contentEquals(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+                    )) { "${f.name} 在执行期间已改变，请重新读取" }
+            }
+            val files = root.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile }.toList()
+            require(files.size + changes.keys.count { !it.exists() } <= MAX_FILES) { "工作空间文件数已达上限" }
+            val bytes = changes.mapValues { it.value.toByteArray() }
+            require(bytes.values.all { it.size <= MAX_FILE_BYTES } &&
+                files.sumOf { it.length() } + bytes.entries.sumOf { it.value.size.toLong() - it.key.length() } <= MAX_TOTAL_BYTES) { "工作空间容量不足" }
+            val staged = linkedMapOf<File, File>()
+            val backups = linkedMapOf<File, File?>()
+            val installed = mutableListOf<File>()
+            try {
+                dirs.forEach { check(it.isDirectory || it.mkdirs()) { "无法创建目录 ${it.name}" } }
+                for ((f, data) in bytes) {
+                    check(!f.exists() || f.isFile && f.length() <= MAX_FILE_BYTES) { "无法替换 ${f.name}" }
+                    val temp = File.createTempFile(".edit-", ".tmp", f.parentFile)
+                    staged[f] = temp
+                    temp.writeBytes(data)
+                    if (f.exists()) {
+                        val backup = File.createTempFile(".prev-", ".tmp", f.parentFile)
+                        backups[f] = backup
+                        f.copyTo(backup, overwrite = true)
+                    }
+                }
+                for ((f, temp) in staged) {
+                    check(temp.renameTo(f)) { "无法替换 ${f.name}" }
+                    installed.add(f)
+                }
+            } catch (e: Exception) {
+                for (f in installed.asReversed()) {
+                    val backup = backups.remove(f)
+                    if (backup == null) f.delete() else check(backup.renameTo(f)) { "恢复失败，请检查 ${backup.name}" }
+                }
+                throw e
+            } finally {
+                staged.values.forEach { it.delete() }
+                backups.values.forEach { it?.delete() }
+            }
+        }
+    }
+
     suspend fun append(path: String, content: String): Entry? = withContext(io) {
         mutex.withLock {
             healLocked()

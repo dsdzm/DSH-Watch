@@ -19,6 +19,10 @@ on:
         description: '要执行的命令（产物请写到 dsh-out/ 目录）'
         required: true
         type: string
+      node_version:
+        description: '可选 Node.js 版本，如 22 或 24'
+        required: false
+        type: string
       artifact_name:
         description: '产物名称'
         required: false
@@ -45,6 +49,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: inputs.node_version != ''
+        with:
+          node-version: ${{ inputs.node_version }}
 
       - name: Prepare output dir
         run: mkdir -p dsh-out

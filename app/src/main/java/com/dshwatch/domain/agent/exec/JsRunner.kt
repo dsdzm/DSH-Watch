@@ -38,6 +38,8 @@ class JsRunner {
         script: String,
         limits: ExecLimits,
         args: List<String> = emptyList(),
+        project: JsProject? = null,
+        entry: String = "script.js",
     ): ExecOutput = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val stdout = OutputSink(limits.maxChars)
@@ -61,10 +63,12 @@ class JsRunner {
                 // 表现是"超时没生效、线程一直空转"。显式记录，不依赖框架的调用路径。
                 factory.startedAt = System.currentTimeMillis()
                 cx = factory.enterContext()
-                val scope = cx.initStandardObjects()
+                cx.setClassShutter { false }
+                val scope = cx.initSafeStandardObjects()
                 installConsole(cx, scope, stdout, stderr)
                 // 用 var 而不是 const：模型脚本里也可能自己定义 args，重声明不该直接报错
                 cx.evaluateString(scope, "var args = $argsLiteral;", "dsh-args", 1, null)
+                project?.install(cx, scope, entry)
                 /*
                  * 包一层函数体再执行。
                  *
@@ -78,10 +82,17 @@ class JsRunner {
                 val returned = cx.evaluateString(
                     scope,
                     "(function(){\n" + script + "\n})();",
-                    "script.js",
+                    entry,
                     1,
                     null,
                 )
+                if (project != null) {
+                    val exit = cx.evaluateString(scope, "Number(process.exitCode)", "status", 1, null)
+                    if (Context.toNumber(exit) != 0.0) {
+                        scriptError.set(true)
+                        stderr.append("process.exitCode=$exit\n")
+                    }
+                }
                 // 打印 return 的结果；执行到底的脚本返回 undefined，不该多一行空输出
                 if (returned != null && returned !== Undefined.instance && returned !== Scriptable.NOT_FOUND) {
                     val text = format(cx, scope, returned)
@@ -106,10 +117,14 @@ class JsRunner {
         thread.start()
 
         // 等它自己结束；多给一点余量，让指令观察者先有机会抛超时
-        val finished = withTimeoutOrNull(limits.timeoutMs + 1_500L) {
-            while (thread.isAlive) delay(20)
-            true
-        } ?: false
+        val finished = try {
+            withTimeoutOrNull(limits.timeoutMs + 1_500L) {
+                while (thread.isAlive) delay(20)
+                true
+            } ?: false
+        } finally {
+            if (thread.isAlive) thread.interrupt()
+        }
 
         if (!finished) {
             // 两条路都试：中断标志（观察者会读到）+ 再等一小会儿
@@ -130,6 +145,7 @@ class JsRunner {
             stderr = errText,
             truncated = outTrunc || errTrunc,
             timedOut = timedOut,
+            stillRunning = stillRunning,
             elapsedMs = elapsed,
             note = buildString {
                 if (stillRunning) {

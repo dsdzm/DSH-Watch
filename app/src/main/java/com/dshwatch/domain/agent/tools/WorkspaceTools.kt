@@ -12,6 +12,12 @@ import com.dshwatch.domain.agent.rawStrOf
 import com.dshwatch.domain.agent.strOf
 import com.dshwatch.domain.plugin.PluginResourceStore
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -95,13 +101,14 @@ object WorkspaceTools {
     object ReadFileTool : AgentTool {
         override val name = "read_file"
         override val description =
-            "读取工作目录里的文件（单次最多 24000 字，超出截断）。大文件用 offset 分段读；工具的落盘输出通常在 notes/tool-output/ 下。" +
-            "改文件前先用它看清原文，再把要改的片段原样复制到 edit_file 的 old_string。"
+            "读原文。按 grep 行号用 start_line 和 limit，或用字符 offset 分段读取。"
         override val safety = ToolSafety.READ_ONLY
         override val parameters = Schema.obj(
             properties = mapOf(
                 "path" to Schema.str("文件相对路径，或已启用插件提供的只读 plugin:// 文档地址"),
-                "offset" to Schema.int("从第几个字符开始读，默认 0。读长文件的中段时用", 0, 400_000),
+                "offset" to Schema.int("字符偏移，默认 0", 0, 400_000),
+                "start_line" to Schema.int("起始行，从 1 计", 1, 400000),
+                "limit" to Schema.int("行数，默认 100", 1, 500),
                 "max_chars" to Schema.int("最多返回多少字符，默认 24000", 100, 24000),
             ),
             required = listOf("path"),
@@ -112,15 +119,31 @@ object WorkspaceTools {
             val max = (args.intOf("max_chars") ?: WorkspaceStore.MAX_READ_CHARS)
                 .coerceIn(100, WorkspaceStore.MAX_READ_CHARS)
             val offset = (args.intOf("offset") ?: 0).coerceIn(0, 400_000)
+            val byLine = "start_line" in args || "limit" in args
+            if (byLine && offset != 0) return ToolResult.fail("行号与字符偏移不能混用")
+            fun slice(raw: String): ToolResult {
+                if (!byLine) return ToolResult.ok(raw.drop(offset).take(max))
+                val start = (args.intOf("start_line") ?: 1).coerceIn(1, 400000)
+                val limit = (args.intOf("limit") ?: 100).coerceIn(1, 500)
+                val lines = raw.lineSequence().drop(start - 1).take(limit + 1).toList()
+                if (lines.isEmpty()) return ToolResult.fail("起始行 $start 超过文件可读范围")
+                val body = lines.take(limit).joinToString("\n")
+                val note = when {
+                    body.length > max -> "\n[已截断，可缩小行数或按字符读取]"
+                    lines.size > limit -> "\n[下一行 ${start + limit}]"
+                    else -> ""
+                }
+                return ToolResult.ok(body.take(max) + note)
+            }
             if (path.startsWith(PluginResourceStore.SCHEME)) {
                 val doc = PluginResourceStore.read(ctx.workspace, ctx.settings(), path)
                     ?: return ToolResult.fail("文档未获授权、未安装或校验失败，请在插件中心检查。")
-                return ToolResult.ok(doc.drop(offset).take(max))
+                return slice(doc)
             }
             val scoped = ctx.scope(path) ?: return badWorkspacePath(path)
             // WorkspaceStore.read 只支持「从头读 n 个字符」，这里多读 offset 个再切掉前缀。
             // 单文件上限 256KB，多读这一点内存可以接受，也比新增一套 range API 简单。
-            val raw = ctx.workspace.read(scoped, (offset + max).coerceAtMost(400_000 + WorkspaceStore.MAX_READ_CHARS))
+            val raw = ctx.workspace.read(scoped, if (byLine) Int.MAX_VALUE else offset + max)
             if (raw == null) {
                 // 路径不合法和「文件不存在」是两回事，必须分开说，否则模型会一直重试同一个错路径
                 val why = ctx.workspace.describeIssue(scoped)
@@ -132,7 +155,7 @@ object WorkspaceTools {
                     }
                 )
             }
-            return ToolResult.ok(if (offset <= 0) raw else raw.drop(offset))
+            return slice(raw)
         }
 
         override fun summarize(args: JsonObject) = args.strOf("path") ?: "—"
@@ -187,20 +210,56 @@ object WorkspaceTools {
     object EditFileTool : AgentTool {
         override val name = "edit_file"
         override val description =
-            "对已有文件做**精确字符串替换**。改文件优先用它 —— read 全文再 write 要多花一倍 token，还容易被截断。" +
-            "old_string 必须与文件内容**逐字符一致**（含缩进与换行），通常从 read_file 结果里复制。出现多次会失败：多带几行上下文让它唯一，或 replace_all=true。"
+            "精确替换。单处传 path/old_string/new_string，多处只传 edits，按序匹配，全部成功才保存。"
+        private val fields = mapOf(
+            "path" to Schema.str("相对路径"),
+            "old_string" to Schema.str("唯一原文含缩进"),
+            "new_string" to Schema.str("替换文本，可为空"),
+        )
         override val safety = ToolSafety.WRITE
         override val parameters = Schema.obj(
-            properties = mapOf(
-                "path" to Schema.str("文件相对路径"),
-                "old_string" to Schema.str("要被替换掉的原文，必须逐字符一致"),
-                "new_string" to Schema.str("替换成的新内容；传空字符串表示删除这段"),
-                "replace_all" to Schema.bool("是否替换所有出现位置，默认 false（要求唯一匹配）"),
+            properties = fields + mapOf(
+                "replace_all" to Schema.bool("单处模式替换全部"),
+                "edits" to buildJsonObject {
+                    put("type", "array"); put("maxItems", 32)
+                    put("items", Schema.obj(fields, fields.keys.toList()))
+                },
             ),
-            required = listOf("path", "old_string", "new_string"),
         )
 
+        private suspend fun batch(args: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
+            val edits = args["edits"] as? JsonArray
+            if (args.size != 1 || edits == null || edits.size !in 1..32) return@withContext ToolResult.fail("请单独传入 1–32 条 edits")
+            val root = ctx.workspace.rootDir().canonicalFile
+            val base = File(root, ctx.sessionDir).canonicalFile
+            if (!base.toPath().startsWith(root.toPath())) return@withContext badWorkspacePath(ctx.sessionDir)
+            val pending = linkedMapOf<File, String>()
+            val project = com.dshwatch.domain.agent.exec.JsProject(base, base)
+            var total = 0
+            try {
+                for ((index, item) in edits.withIndex()) {
+                    val edit = item as? JsonObject ?: error("第 ${index+1} 条格式错误")
+                    val path = edit.strOf("path") ?: error("缺少 path")
+                    val old = edit.rawStrOf("old_string")?.takeIf { it.isNotEmpty() } ?: error("$path 缺少原文")
+                    val new = edit.rawStrOf("new_string") ?: error("$path 缺少替换文本")
+                    val file = File(root, ctx.scope(path) ?: return@withContext badWorkspacePath(path))
+                    check(file.canonicalFile == file && file.toPath().startsWith(base.toPath()) && file.isFile && file.length() <= WorkspaceStore.MAX_FILE_BYTES) { "$path 不可编辑或超过 256 KiB" }
+                    val text = pending[file] ?: project.read(file)
+                    val at = text.indexOf(old)
+                    check(at >= 0 && text.indexOf(old, at + old.length) < 0) { "第 ${index+1} 条 $path 原文${if (at < 0) "未找到" else "不唯一"}，请读取上下文" }
+                    val updated = text.replaceRange(at, at + old.length, new)
+                    total += updated.length - (pending[file]?.length ?: 0)
+                    check(total <= 1024 * 1024) { "请拆分批次" }
+                    pending[file] = updated
+                }
+                ctx.workspace.commitProject(base, emptySet(), pending, project.originals)
+                ToolResult.ok("已替换 ${edits.size} 处，涉及 ${pending.size} 个文件")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { ToolResult.fail("批量编辑失败：${e.message}") }
+        }
+
         override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+            if ("edits" in args) return batch(args, ctx)
             val path = args.strOf("path") ?: return ToolResult.fail("缺少 path 参数")
             val old = args.rawStrOf("old_string")
                 ?: return ToolResult.fail("缺少 old_string 参数（要替换掉的原文）")
@@ -262,6 +321,9 @@ object WorkspaceTools {
         }
 
         override fun summarize(args: JsonObject): String {
+            (args["edits"] as? JsonArray)?.let { edits ->
+                return "${edits.size} 处 · " + edits.mapNotNull { (it as? JsonObject)?.strOf("path") }.distinct().joinToString().take(120)
+            }
             val del = args.rawStrOf("old_string")?.length ?: 0
             val add = args.rawStrOf("new_string")?.length ?: 0
             return (args.strOf("path") ?: "—") + "（-" + del + "/+" + add + " 字）"

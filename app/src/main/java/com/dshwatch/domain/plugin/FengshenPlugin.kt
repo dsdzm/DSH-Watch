@@ -41,7 +41,7 @@ object FengshenPlugin : RoutingPlugin {
      * 注意：这只是"少给模型看"，不是安全边界（`ToolRegistry` 仍认全部工具）。
      * 收窄的目的是引导注意力，权限控制仍走审批流程。
      */
-    val FIRST_TURN_TOOLS: Set<String> = setOf("read_file", "write_file", "edit_file", "run_script")
+    val FIRST_TURN_TOOLS: Set<String> = setOf("glob", "grep", "read_file", "write_file", "edit_file", "run_script")
 
     override fun overlay(ctx: TurnContext): TurnOverlay? {
         // 只在首轮插手。之后完全放权 —— 尤其不能一直收窄：
@@ -91,7 +91,7 @@ object FengshenPlugin : RoutingPlugin {
             【本轮判定：新建（react）】
             直接动手：
             1. 先看清现有结构（要改的文件、入口在哪），然后开始写
-            2. 边写边验证 —— 写完一个文件就 build_project 或 run_script 跑一次，别攒到最后
+            2. 同一改动涉及多份文件时合并编辑，再用 build_project 或 run_script 验证这一组改动
             3. 少解释，把产物路径和下一步说清楚就够了
             不确定需求时就按最合理的默认做，做出来再让用户看着改。
         """.trimIndent()

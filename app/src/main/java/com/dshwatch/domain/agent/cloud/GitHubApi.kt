@@ -322,6 +322,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             } catch (e: GitHubException) {
                 if (e.code != 422 || retried) throw e
                 val rejected = CloudTargets.parseRejectedInputs(e.message.orEmpty())
+                if (rejected.any { it in setOf("command", "node_version", "variant", "extra_tasks", "source_repo") }) throw e
                 if (rejected.isEmpty() || current.keys.none { it in rejected }) throw e
                 current = current.filterKeys { it !in rejected }
                 retried = true
@@ -339,6 +340,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     ): Long? {
         val payload = buildJsonObject {
             put("ref", ref)
+            put("return_run_details", true)
             if (inputs.isNotEmpty()) {
                 putJsonObject("inputs") { inputs.forEach { (k, v) -> put(k, v) } }
             }

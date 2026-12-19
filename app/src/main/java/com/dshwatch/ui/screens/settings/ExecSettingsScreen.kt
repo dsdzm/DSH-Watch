@@ -107,7 +107,7 @@ fun ExecSettingsScreen(
                     SwitchRow(
                         title = "Shell",
                         subtitle = when (shellReady.value) {
-                            true -> "设备上有可用的 sh"
+                            true -> "设备 sh · 支持脚本文件、子目录和标准输入，命令以应用身份执行"
                             false -> "这台设备没有可用的 /system/bin/sh"
                             null -> "检测中…"
                         },
@@ -116,7 +116,7 @@ fun ExecSettingsScreen(
                     )
                     SwitchRow(
                         title = "JavaScript",
-                        subtitle = "Rhino 引擎，ES6 语法（不支持 async/await）",
+                        subtitle = "支持项目文件读写、相对模块和断言。同步 ES6，未内置 npm。脚本成功后保存修改。",
                         checked = settings.allowJs,
                         onCheckedChange = { on -> persist { it.copy(allowJs = on) } },
                     )

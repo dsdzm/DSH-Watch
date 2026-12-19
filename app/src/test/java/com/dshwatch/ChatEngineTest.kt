@@ -783,6 +783,29 @@ class ChatEngineTest {
     }
 
     @Test
+    fun `unfinished cloud job prevents repeated approval and polling this turn`() = runTest {
+        var calls = 0
+        val cloud = object : AgentTool by EchoTool() {
+            override val name = "cloud_job"
+            override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+                calls++
+                return ToolResult(true, "运行 #42 等待中", cloudPending = true)
+            }
+        }
+        val backend = ScriptedBackend(listOf(toolCallScript(name = "cloud_job"),
+            toolCallScript(id = "again", name = "cloud_job"), listOf(ChatEvent.Text("等待中"), ChatEvent.Completed)))
+        val (engine, _) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(cloud, EchoTool()))
+        engine.send("查看云端运行")
+        advanceUntilIdle()
+        engine.resolveApproval(ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertThat(calls).isEqualTo(1)
+        assertThat(engine.approval.value).isNull()
+        assertThat(backend.requests[1].tools.map { it.toolName() }).containsExactly("echo")
+        assertThat(engine.messages.value[2].toolCalls.single().status).isEqualTo(ToolStatus.SKIPPED)
+    }
+
+    @Test
     fun `network failure resumes with settled tool result without replay`() = runTest {
         val echo = EchoTool()
         val backend = ScriptedBackend(listOf(toolCallScript(),
