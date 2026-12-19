@@ -48,6 +48,9 @@ class WorkspaceStore(
     @Volatile
     private var root: File = initialRoot
 
+    /** 与初始私有工作空间同级，不随用户切换工作空间而迁移，也不暴露给文件工具。 */
+    internal val pluginResourceRoot = File(initialRoot.absoluteFile.parentFile, "${initialRoot.name}-plugin-resources")
+
     data class Entry(
         val path: String,
         val isDir: Boolean,

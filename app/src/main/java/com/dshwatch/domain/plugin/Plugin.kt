@@ -38,6 +38,20 @@ interface Plugin {
 
     /** 自带说明，同上 */
     val displayDesc: String? get() = null
+
+    /** 只派发宿主状态，不向插件暴露用户消息或凭据。 */
+    fun onLifecycle(stage: PluginStage) {}
+}
+
+enum class PluginStage(val label: String) {
+    INSTALL("已加载"), UPDATE("清单已更新"), CONFIG("配置已加载"), ENABLE("已启用"),
+    SESSION_START("进入会话"), MESSAGE_COMPLETE("本轮结束"), SESSION_END("离开会话"),
+    DISABLE("已停用"), UNINSTALL("已移除"),
+}
+
+internal fun Plugin.dispatch(stage: PluginStage) {
+    val status = runCatching { onLifecycle(stage) }.fold({ stage.label }, { "${stage.label} · 回调失败" })
+    PluginDiagnostics.record(id, status)
 }
 
 /** 工具结果变换：拿到的已经是截断后的文本（[ToolResultInput.content]） */

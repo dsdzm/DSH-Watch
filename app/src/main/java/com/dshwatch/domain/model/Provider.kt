@@ -804,6 +804,9 @@ data class AppSettings(
      */
     val importedPlugins: List<com.dshwatch.domain.plugin.PluginManifest> = emptyList(),
 
+    /** 仅保存用户设置，清单更新不能覆盖用户已关闭的能力。 */
+    val pluginOptions: Map<String, com.dshwatch.domain.plugin.PluginOptions> = emptyMap(),
+
     /**
      * 用户是否动过插件开关。
      *

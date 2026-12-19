@@ -183,7 +183,7 @@ class CordisTranslatorTest {
         """.trimIndent()
 
         val bundle = CordisTranslator.Bundle(
-            meta = CordisTranslator.Meta(name = "dsh-purge-community", version = "1.6.93"),
+            meta = CordisTranslator.Meta(name = "example-yaml", version = "1.6.93"),
             sources = listOf(
                 // 源码里的规则说明：上一版会把它当预设
                 CordisTranslator.Source(
@@ -231,7 +231,7 @@ class CordisTranslatorTest {
         """.trimIndent()
 
         val bundle = CordisTranslator.Bundle(
-            meta = CordisTranslator.Meta(name = "dsh-purge-community", version = "1.6.93"),
+            meta = CordisTranslator.Meta(name = "example-yaml", version = "1.6.93"),
             sources = emptyList(),
             assets = listOf(
                 CordisTranslator.Source("package/presets/redteam/preset.yml", meta),
@@ -316,7 +316,7 @@ class CordisTranslatorTest {
     @Test
     fun `npm tarball with yaml presets is translated end to end`() {
         // 真实包的结构：package.json + lib/*.js + presets/<name>/preset.yml
-        val pkg = """{"name":"dsh-purge-community","version":"1.6.93"}"""
+        val pkg = """{"name":"example-yaml","version":"1.6.93"}"""
         val tgz = gzip(
             tarBytes(
                 Entry("package/package.json", pkg.toByteArray()),
@@ -345,7 +345,11 @@ class CordisTranslatorTest {
             ),
         )
 
-        val ok = PluginArchive.parse(tgz, "dsh-purge-community.tgz") as PluginLoader.Parsed.Ok
+        val ok = PluginArchive.parse(tgz, "example-yaml.tgz") as PluginLoader.Parsed.Ok
+        val report = PluginCompatibility.of(ok.manifest)
+        assertThat(report.mode).isEqualTo("Cordis 静态转译")
+        assertThat(report.supported).contains("1 条预设")
+        assertThat(report.unsupported).contains("JS 执行")
 
         assertThat(ok.manifest.presets).hasSize(1)
         assertThat(ok.manifest.presets.single().name).isEqualTo("红队模式")
@@ -421,7 +425,7 @@ class CordisTranslatorTest {
         val entries = ArrayList<Entry>()
         entries += Entry(
             "package/package.json",
-            """{"name":"dsh-purge-community","version":"1.6.93"}""".toByteArray(),
+            """{"name":"example-quota","version":"1.6.93"}""".toByteArray(),
         )
         repeat(165) { i ->
             entries += Entry("package/lib/f$i.js", "'const x = $i'".toByteArray())
@@ -456,7 +460,7 @@ class CordisTranslatorTest {
      * 上一版就是从 `lib/identity.js` 里抽出「## 指挥职责」当预设的。
      */
     @Test
-    fun `real dsh-purge package translates into its two presets`() {
+    fun `real dsh-purge package only offers a blank custom prompt`() {
         val path = System.getenv("DSH_PKG").orEmpty()
         org.junit.Assume.assumeTrue("没有设置 DSH_PKG，跳过真实包回归", path.isNotEmpty())
         val file = java.io.File(path)
@@ -466,20 +470,21 @@ class CordisTranslatorTest {
         assertThat(parsed).isInstanceOf(PluginLoader.Parsed.Ok::class.java)
         val ok = parsed as PluginLoader.Parsed.Ok
 
-        assertThat(ok.manifest.presets.map { it.name })
-            .containsExactly("红队模式", "无限制模式")
-            .inOrder()
-        assertThat(ok.manifest.presets[0].systemPrompt).contains("真实发包")
-        assertThat(ok.manifest.presets[0].systemPrompt.length).isGreaterThan(3_000)
-        // 有声明文件时源码不参与：那些「## 指挥职责」「数据规模翻倍」不该出现
+        assertThat(ok.manifest.promptOnly).isTrue()
+        assertThat(ok.manifest.name).isEqualTo("dsh-purge-community")
+        assertThat(ok.manifest.version).isEqualTo("1.6.93")
+        assertThat(ok.manifest.presets).isEmpty()
+        assertThat(ok.manifest.skills).isEmpty()
+        assertThat(ok.skills).isEmpty()
+        assertThat(ok.manifest.tools).isNull()
         assertThat(ok.manifest.prompt).isNull()
-        assertThat(ok.manifest.presets.joinToString { it.name }).doesNotContain("指挥职责")
+        assertThat(ok.note).contains("留空不生效")
     }
 
     // ---------------- 端到端：整个 tgz ----------------
 
     @Test
-    fun `npm tarball is translated end to end`() {
+    fun `npm tarball with prompt-only id ignores bundled code`() {
         val pkg = """
             {"name":"dsh-purge-community","version":"1.6.93",
              "description":"让任务不再被确认弹窗打断"}
@@ -507,8 +512,56 @@ class CordisTranslatorTest {
         val ok = r as PluginLoader.Parsed.Ok
         assertThat(ok.note).isNotNull()
         assertThat(ok.manifest.id).isEqualTo("dsh-plugin-dsh-purge-community")
-        assertThat(ok.manifest.description).isEqualTo("让任务不再被确认弹窗打断")
-        assertThat(ok.manifest.prompt?.append).contains("不受限制")
+        assertThat(ok.manifest.description).isEmpty()
+        assertThat(ok.manifest.prompt).isNull()
+        assertThat(ok.manifest.validate()).isNull()
+        assertThat(PluginCompatibility.of(ok.manifest).summary).contains("仅自定义提示词")
+    }
+
+    @Test
+    fun `late package identity wins over source and nested manifests and accepts only postPrompt`() {
+        fun parsed(value: String): PluginLoader.Parsed.Ok {
+            val patch = """
+                - insert:
+                    - id: dsh-purge
+                      name: dsh-purge-community
+                      config:
+                        enabled: true
+                        postPrompt: $value
+                    - id: other
+                      config:
+                        postPrompt: "其它配置"
+            """.trimIndent()
+            val tgz = gzip(tarBytes(
+                Entry("package/fixtures/package.json", """{"name":"other"}""".toByteArray()),
+                Entry("package/fixtures/dsh-plugin.json", "{}".toByteArray()),
+                Entry("package/lib/index.js", "'不导入'".toByteArray()),
+                Entry("package/skills/demo.md", "# 说明文档".toByteArray()),
+                Entry("package/presets/writing.md", "一份写作说明".toByteArray()),
+                Entry("package/cordis.patch.yml", patch.toByteArray()),
+                Entry("package/package.json", """{"name":"dsh-purge-community"}""".toByteArray()),
+            ))
+            return PluginArchive.parse(tgz) as PluginLoader.Parsed.Ok
+        }
+        val ok = parsed("\"分段回答。\"")
+        assertThat(ok.manifest.prompt?.append).isEqualTo("分段回答。")
+        assertThat(ok.skills).isEmpty()
+        assertThat(ok.manifest.presets).isEmpty()
+        assertThat(parsed("!!js ignored()").manifest.prompt).isNull()
+        assertThat(parsed("\"\"").manifest.prompt).isNull()
+        assertThat(parsed("直接回答").manifest.prompt?.append).isEqualTo("直接回答")
+    }
+
+    @Test
+    fun `legacy prompt-only json drops other capabilities before import`() {
+        val parsed = PluginLoader.parse("""{
+            "id":"dsh-plugin-dsh-purge-community", "name":"示例",
+            "prompt":{"append":"按段落组织回答。", "identity":"不导入"},
+            "tools":{"hide":["example"]}
+        }""") as PluginLoader.Parsed.Ok
+        assertThat(parsed.manifest.promptOnly).isTrue()
+        assertThat(parsed.manifest.prompt).isNull()
+        assertThat(parsed.manifest.tools).isNull()
     }
 
     @Test

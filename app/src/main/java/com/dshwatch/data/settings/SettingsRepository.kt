@@ -10,6 +10,7 @@ import com.dshwatch.core.Logx
 import com.dshwatch.domain.model.AppSettings
 import com.dshwatch.domain.model.BuiltinProviders
 import com.dshwatch.domain.model.DeviceKinds
+import com.dshwatch.domain.plugin.PluginOptions
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -65,9 +66,23 @@ class SettingsRepository(
         AppSettings()
     }
 
-    override suspend fun update(transform: (AppSettings) -> AppSettings): AppSettings {
-        var updated = AppSettings()
-        runCatching {
+    suspend fun setPluginOptions(id: String, options: PluginOptions) {
+        updateChecked { current ->
+            val next = current.withPluginOptions(id, options)
+            require(next.pluginOptions[id] == options) { "插件已移除或配置已改变，请重新打开详情。" }
+            next
+        }
+    }
+
+    override suspend fun update(transform: (AppSettings) -> AppSettings): AppSettings =
+        runCatching { updateChecked(transform) }.getOrElse {
+            Logx.e("Settings", "写入设置失败", it)
+            current()
+        }
+
+    /** 插件安装事务必须知道写入是否成功，失败时还原上一版资源。 */
+    internal suspend fun updateChecked(transform: (AppSettings) -> AppSettings): AppSettings {
+        lateinit var updated: AppSettings
             /*
              * **写入必须跑完，哪怕调用方的协程已经死了。**
              *
@@ -84,15 +99,10 @@ class SettingsRepository(
             withContext(NonCancellable) {
                 context.settingsDataStore.edit { prefs ->
                     val current = decode(prefs[prefsKey])
-                    updated = transform(current)
+                    updated = transform(current).reconcilePluginOptions(current)
                     prefs[prefsKey] = json.encodeToString(AppSettings.serializer(), updated)
                 }
             }
-        }.onFailure {
-            // 写不进去（磁盘满 / 兼容层文件系统异常）不该让调用方的协程崩掉。
-            // 界面上的改动能生效到下次重启前，总比点一下就闪退好。
-            Logx.e("Settings", "写入设置失败", it)
-        }
         return updated
     }
 

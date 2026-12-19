@@ -2285,6 +2285,7 @@ class ChatEngine(
          */
         val finalMsg = _messages.value.lastOrNull { it.id == lastMessageId }
         if (finalMsg != null) {
+            plugins.messageComplete()
             _turnDone.tryEmit(
                 TurnDone(
                     conversationId = conv.id,

@@ -30,6 +30,8 @@ class PluginRegistry(
 
     val hasResultPlugins: Boolean get() = resultPlugins.isNotEmpty()
 
+    fun messageComplete() = active.forEach { it.dispatch(PluginStage.MESSAGE_COMPLETE) }
+
     // ---------------- 工具面 ----------------
 
     /**
@@ -86,6 +88,7 @@ class PluginRegistry(
         var text = input.content
         for (plugin in resultPlugins) {
             text = runCatching { plugin.transform(input.copy(content = text)) }
+                .onSuccess { PluginDiagnostics.record(plugin.id, "工具结果处理 · ${it.length} 字") }
                 .getOrElse { t ->
                     Logx.w(TAG, "插件 ${plugin.id} 处理工具结果失败，已跳过该环节", t)
                     text
@@ -99,7 +102,9 @@ class PluginRegistry(
         if (promptPlugins.isEmpty()) return ""
         return promptPlugins.mapNotNull { plugin ->
             runCatching { plugin.contribute(ctx).trim() }
+                .onSuccess { PluginDiagnostics.record(plugin.id, "本轮追加 ${it.length} 字") }
                 .getOrElse { t ->
+                    PluginDiagnostics.record(plugin.id, "本轮追加失败")
                     Logx.w(TAG, "插件 ${plugin.id} 追加提示失败，已跳过", t)
                     ""
                 }
@@ -121,7 +126,10 @@ class PluginRegistry(
                     Logx.w(TAG, "插件 ${plugin.id} 覆盖身份失败，已跳过", t)
                     null
                 }
-            if (!text.isNullOrEmpty()) return text
+            if (!text.isNullOrEmpty()) {
+                PluginDiagnostics.record(plugin.id, "已应用身份提示 · ${text.length} 字")
+                return text
+            }
         }
         return null
     }

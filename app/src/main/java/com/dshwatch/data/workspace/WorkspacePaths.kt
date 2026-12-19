@@ -48,6 +48,8 @@ object WorkspacePaths {
     fun normalize(raw: String, rootAbs: String): String? {
         val text = raw.trim().replace('\\', '/')
         if (text.isEmpty()) return ""
+        // 插件文档是独立只读资源，禁止作为普通工作空间路径写入或移动。
+        if (text.startsWith("plugin://", ignoreCase = true)) return null
         if (text.any { it.isISOControl() }) return null
 
         val rootSegs = segments(rootAbs)

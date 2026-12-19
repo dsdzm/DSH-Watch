@@ -470,8 +470,13 @@ class AppContainer(private val app: Context) {
             }
         }
 
+        val pluginLifecycle = com.dshwatch.domain.plugin.PluginLifecycle()
+        appScope.launch {
+            engine.conversation.map { it?.id }.distinctUntilChanged().collect(pluginLifecycle::sessionChanged)
+        }
         appScope.launch {
             settings.collect { s ->
+                pluginLifecycle.settingsChanged(s)
                 _settingsReady.value = true                // 屏幕形状可能是用户在引导页里手选的（ROM 的 isScreenRound 不一定可信）
                 // 设备探测要读 Resources / WindowManager，个别 ROM 上屏幕形状会抛，
                 // 而它失败不该让整个界面出不来 —— 兜一个默认档继续跑。

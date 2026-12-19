@@ -96,7 +96,14 @@ data class PluginManifest(
      * 为什么不做成 presets：预设是单选题，而一次演练要用到其中七八份。
      */
     val skills: List<SkillIndex> = emptyList(),
+    /** 配置表单协议独立于已有的 schema 1–4，老清单缺省为 1。 */
+    val manifestVersion: Int = 1,
+    val settingsSchema: List<PluginSetting> = emptyList(),
+    val promptOnly: Boolean = false,
+    val translated: Boolean = false,
 ) {
+    /** 旧版导入的数据中没有 promptOnly，仍按专用模式处理。 */
+    val isPromptOnly: Boolean get() = promptOnly || id == "dsh-plugin-dsh-purge-community"
 
     /**
      * 校验并返回第一条错误。null 表示可用。
@@ -120,7 +127,15 @@ data class PluginManifest(
         if (description.length > MAX_DESC) return "description 太长（最多 $MAX_DESC 字）。"
         if (author.length > MAX_AUTHOR) return "author 太长（最多 $MAX_AUTHOR 字）。"
 
-        if (prompt == null && tools == null && presets.isEmpty() && skills.isEmpty()) {
+        if (manifestVersion !in 1..2) return "manifestVersion 只支持 1 和 2。"
+        if (settingsSchema.size > 32) return "settingsSchema 最多 32 项。"
+        val settingIds = mutableSetOf<String>()
+        settingsSchema.forEachIndexed { i, setting ->
+            setting.validate()?.let { return "settingsSchema[$i].$it" }
+            if (!settingIds.add(setting.id)) return "settingsSchema[$i].id 与前面的配置项重复。"
+        }
+
+        if (!isPromptOnly && prompt == null && tools == null && presets.isEmpty() && skills.isEmpty()) {
             return "prompt、tools、presets、skills 四段都是空的，装进来什么都不会发生。"
         }
 
@@ -130,11 +145,12 @@ data class PluginManifest(
              * 用户会以为它生效了，然后在别处找原因 —— 这种「装了像没装」
              * 的状态比报错更难排查。
              */
-            if (p.append.isBlank() && p.identity.isBlank() && tools == null && presets.isEmpty()) {
+            if (!isPromptOnly && p.append.isBlank() && p.identity.isBlank() && tools == null && presets.isEmpty()) {
                 return "prompt.identity 和 prompt.append 都是空的，插件不会产生任何效果。"
             }
-            if (p.append.length > MAX_PROMPT) {
-                return "prompt.append 太长（${p.append.length} 字符，上限 $MAX_PROMPT）。" +
+            val limit = if (isPromptOnly) PluginOptions.MAX_PROMPT else MAX_PROMPT
+            if (p.append.length > limit) {
+                return "prompt.append 太长（${p.append.length} 字符，上限 $limit）。" +
                     "系统提示每轮都要发，太长会明显拖慢首字。"
             }
             if (p.identity.length > MAX_PROMPT) {
@@ -190,11 +206,11 @@ data class PluginManifest(
              * 路径只认落盘目录。清单是从网上拉下来的文本，它要是能写
              * `../../data/...`，一次导入就等于把「读哪个文件」交给了作者。
              */
-            if (!sk.path.startsWith("${BundledSkill.DIR}/") || sk.path.contains("..")) {
-                return "$at.path「${sk.path}」要落在 ${BundledSkill.DIR}/ 下面 —— " +
-                    "技能正文由导入流程写在这个目录里。"
+            if (sk.path != BundledSkill.indexPath(id, sk.id)) {
+                return "$at.path 应为 ${BundledSkill.indexPath(id, sk.id)}，只能引用本插件自己的技能。"
             }
             if (sk.bytes < 0) return "$at.bytes 不能是负数。"
+            if (sk.sha256.isNotEmpty() && !SHA256.matches(sk.sha256)) return "$at.sha256 应为 64 位十六进制字符串。"
             if (sk.summary.length > MAX_SKILL_SUMMARY) {
                 return "$at.summary 太长（最多 $MAX_SKILL_SUMMARY 字）—— 索引每份只占一行。"
             }
@@ -290,6 +306,7 @@ data class PluginManifest(
         const val MAX_SKILL_TITLE = 60
 
         const val MAX_SKILL_SUMMARY = 80
+        private val SHA256 = Regex("[a-fA-F0-9]{64}")
 
         /** 技能 id：与预设同规则，但它会变成文件名，所以更严一点 */
         val SKILL_ID = Regex("^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -334,9 +351,8 @@ data class PluginManifest(
 /**
  * 一份随包技能的索引条目。
  *
- * [path] 是**工作空间相对路径**，指向导入时落盘的正文。它由
- * [BundledSkill.indexPath] 生成，校验时只认这个前缀 —— 让清单写任意路径，
- * 等于让一份从网上下载的 JSON 决定模型去读设备上的哪个文件。
+ * [path] 是由 [BundledSkill.indexPath] 生成的逻辑路径。PluginResourceStore 读取正文，
+ * [sha256] 为空时兼容原来存放在工作空间里的文档。
  */
 @Serializable
 data class SkillIndex(
@@ -354,6 +370,8 @@ data class SkillIndex(
      * 全都写了）。模型靠它判断「这次要不要读这一份」，比只有文件名有用得多。
      */
     val summary: String = "",
+    /** 老版索引不带摘要，导入时由宿主为新文档计算。 */
+    val sha256: String = "",
 )
 
 @Serializable

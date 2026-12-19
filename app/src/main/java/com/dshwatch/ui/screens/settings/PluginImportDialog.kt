@@ -33,12 +33,15 @@ import com.dshwatch.data.workspace.WorkspaceStore
 import com.dshwatch.domain.files.UriStreams
 import com.dshwatch.domain.plugin.BundledSkill
 import com.dshwatch.domain.plugin.PluginArchive
+import com.dshwatch.domain.plugin.PluginCompatibility
 import com.dshwatch.domain.plugin.PluginImporter
 import com.dshwatch.domain.plugin.PluginLoader
 import com.dshwatch.domain.plugin.PluginManifest
+import com.dshwatch.domain.plugin.PluginResourceStore
 import com.dshwatch.ui.components.GlassDialog
 import com.dshwatch.ui.components.GlassDialogButton
 import com.dshwatch.ui.components.GlassDialogRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,7 +77,7 @@ import java.io.InputStream
 fun PluginImportDialog(
     workspace: WorkspaceStore,
     onDismiss: () -> Unit,
-    onImported: (PluginManifest) -> Unit,
+    onImported: suspend (PluginManifest) -> Unit,
     /**
      * 浏览器挑回来的包。
      *
@@ -106,27 +109,22 @@ fun PluginImportDialog(
 
     val clip = remember { readClip(context) }
 
-    /**
-     * 交出一份清单：先把随包技能落盘，再把索引填回清单。
-     *
-     * 顺序不能反。索引里写的是 `plugins/skills/<id>/<slug>.md`，文件没写成功
-     * 就先存清单，模型照着索引去读会得到「文件不存在」—— 然后自己编内容，
-     * 而用户完全看不出这一步出了错。
-     *
-     * 写失败不阻断导入：少几份技能插件照样能用，少一个插件才是真的失败。
-     */
+    /** 更新到不带技能的版本也要走资源事务。等待清单持久化后再关闭弹窗。 */
     fun commit(m: PluginManifest, skills: List<BundledSkill.Draft>) {
-        if (skills.isEmpty()) {
-            onImported(m)
-            onDismiss()
-            return
-        }
+        if (busy) return
+        busy = true
+        error = null
         scope.launch {
-            val index = withContext(Dispatchers.IO) {
-                BundledSkill.install(workspace, m.id, skills)
+            try {
+                PluginResourceStore.install(workspace, m, skills) { installed -> onImported(installed) }
+                onDismiss()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message?.takeIf { it.isNotBlank() } ?: "导入失败，请检查存储空间后重试。"
+            } finally {
+                busy = false
             }
-            onImported(m.copy(skills = index))
-            onDismiss()
         }
     }
 
@@ -134,11 +132,9 @@ fun PluginImportDialog(
     fun accept(result: PluginLoader.Parsed) {
         when (result) {
             is PluginLoader.Parsed.Err -> error = result.message
-            is PluginLoader.Parsed.Ok -> if (result.note != null) {
+            is PluginLoader.Parsed.Ok -> {
                 draft = result
                 error = null
-            } else {
-                commit(result.manifest, result.skills)
             }
         }
     }
@@ -190,9 +186,9 @@ fun PluginImportDialog(
     }
 
     GlassDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy || draft == null) onDismiss() },
         title = when {
-            draft != null -> "转译预览"
+            draft != null -> "导入预览"
             mode == Mode.MENU -> "导入插件"
             mode == Mode.URL -> "从链接导入"
             else -> "工作空间里的插件"
@@ -203,9 +199,9 @@ fun PluginImportDialog(
             if (pending != null) {
                 // 转译草稿：只有「导入」与「算了」两个选择。
                 // 手表上没有舒服的编辑框，改不了就明确说，别给一个改不动的入口
-                GlassDialogButton(label = "算了") { draft = null }
+                GlassDialogButton(label = "返回") { if (!busy) { draft = null; error = null } }
                 Spacer(Modifier.width(6.dp))
-                GlassDialogButton(label = "导入", primary = true) {
+                GlassDialogButton(label = if (busy) "安装中…" else "导入", primary = true) {
                     commit(pending.manifest, pending.skills)
                 }
             } else {
@@ -371,29 +367,27 @@ private fun TranslatedPreview(ok: PluginLoader.Parsed.Ok) {
         color = MaterialTheme.colorScheme.onSurface,
     )
     Text(
-        text = m.id,
+        text = listOf(m.id, m.version).filter { it.isNotBlank() }.joinToString(" · "),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.outline,
     )
     Text(
-        text = "追加提示词 ${m.prompt?.append?.length ?: 0} 字 · 预设 ${m.presets.size} 条",
+        text = PluginCompatibility.of(m).summary,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.outline,
         modifier = Modifier.padding(top = 2.dp),
     )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = ok.note.orEmpty(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    ok.note?.let { note ->
+        Spacer(Modifier.height(6.dp))
+        Text(text = note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 
     val body = m.prompt?.append?.takeIf { it.isNotBlank() }
         ?: m.presets.firstOrNull()?.systemPrompt.orEmpty()
     if (body.isNotBlank()) {
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "正文开头：" + body.replace("\n", " ").take(70) + "…",
+            text = if (m.isPromptOnly) body else "正文开头：" + body.replace("\n", " ").take(70) + "…",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.outline,
         )

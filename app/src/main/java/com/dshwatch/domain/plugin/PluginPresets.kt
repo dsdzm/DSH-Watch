@@ -35,7 +35,8 @@ object PluginPresets {
         val enabled = settings.pluginsResolved(PluginRegistry.defaultEnabled())
         if (enabled.isEmpty()) return emptyList()
         return manifests(settings)
-            .filter { it.id in enabled }
+            .take(PluginRegistry.MAX_MANIFESTS)
+            .filter { it.id in enabled && !it.isPromptOnly && settings.pluginOptions[it.id]?.promptEnabled != false && ManifestPlugin(it).applies(settings) }
             .flatMap { manifest ->
                 manifest.presets.map { part ->
                     PromptPreset(

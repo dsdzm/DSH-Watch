@@ -6,6 +6,40 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
+/** 导入预览和已安装详情使用同一份能力清单。这里描述可用范围，运行状态由插件中心检查。 */
+data class PluginCompatibility(
+    val mode: String,
+    val supported: List<String>,
+    val unsupported: List<String>,
+) {
+    val summary: String get() = buildString {
+        append(mode)
+        if (supported.isNotEmpty()) append("\n支持：").append(supported.joinToString("、"))
+        if (unsupported.isNotEmpty()) append("\n不支持：").append(unsupported.joinToString("、"))
+    }
+
+    companion object {
+        fun of(manifest: PluginManifest): PluginCompatibility {
+            if (manifest.isPromptOnly) return PluginCompatibility(
+                mode = "仅自定义提示词",
+                supported = listOf("自定义追加提示词"),
+                unsupported = listOf("随包预设和技能", "脚本和工具注册", "桌面面板", "宿主修改"),
+            )
+            val supported = buildList {
+                if (!manifest.prompt?.append.isNullOrBlank()) add("追加提示词")
+                if (!manifest.prompt?.identity.isNullOrBlank()) add("身份提示词")
+                if (manifest.tools != null) add("工具限制")
+                if (manifest.presets.isNotEmpty()) add("${manifest.presets.size} 条预设")
+                if (manifest.skills.isNotEmpty()) add("${manifest.skills.size} 份技能文档")
+            }
+            return if (manifest.translated) PluginCompatibility(
+                "Cordis 静态转译", supported,
+                listOf("JS 执行", "动态工具注册", "宿主钩子", "桌面面板"),
+            ) else PluginCompatibility("肥鱼声明式插件", supported, emptyList())
+        }
+    }
+}
+
 /**
  * 声明式插件的解析入口。三条来源共用同一份校验：
  * `plugins/` 目录、剪贴板粘贴、从链接拉取。
@@ -112,8 +146,19 @@ object PluginLoader {
             val where = if (source.isBlank()) "" else "$source："
             return Parsed.Err("$where 不是合法的插件清单（${t.message?.take(80).orEmpty()}）")
         }
-        manifest.validate()?.let { return Parsed.Err(it) }
-        return Parsed.Ok(manifest)
+        val safe = if (manifest.isPromptOnly) PluginManifest(
+            schema = manifest.schema,
+            id = manifest.id,
+            name = manifest.name,
+            version = manifest.version,
+            promptOnly = true,
+            translated = manifest.translated,
+            // 旧版清单里的 append 可能是从源码猜出的文字，不能当成用户配置重新激活。
+            prompt = manifest.prompt?.append?.takeIf { manifest.promptOnly && it.isNotBlank() }
+                ?.let { PromptPart(append = it) },
+        ) else manifest
+        safe.validate()?.let { return Parsed.Err(it) }
+        return Parsed.Ok(safe)
     }
 
     /**

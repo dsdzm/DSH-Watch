@@ -1,14 +1,7 @@
 package com.dshwatch.domain.plugin
 
 import com.google.common.truth.Truth.assertThat
-import com.dshwatch.data.workspace.WorkspaceStore
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
 
 /**
  * 随包技能：识别、落盘、索引注入。
@@ -18,15 +11,7 @@ import java.io.File
  *  · 清单里出现指向工作空间外的路径（一份下载来的 JSON 决定读哪个文件）；
  *  · 索引里写了路径、文件却没落盘（模型读到「文件不存在」然后自己编）。
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class BundledSkillTest {
-
-    @get:Rule
-    val tmp = TemporaryFolder()
-
-    private val io = UnconfinedTestDispatcher()
-
-    private fun store(dir: File = tmp.newFolder("ws")) = WorkspaceStore(dir, io)
 
     private fun source(path: String, text: String) = CordisTranslator.Source(path, text)
 
@@ -94,18 +79,14 @@ class BundledSkillTest {
     /** 索引里标题与说明相同就不要再重复一遍 */
     @Test
     fun `index block omits a summary identical to the title`() {
-        val block = BundledSkill.indexBlock(
-            listOf(
-                SkillIndex(
-                    id = "a",
-                    title = "主动扫描",
-                    path = "plugins/skills/x/a.md",
-                    summary = "主动扫描",
-                ),
+        val block = PluginResourceStore.catalogue(
+            PluginManifest(
+                id = "dsh-plugin-notes", name = "Notes",
+                skills = listOf(SkillIndex(id = "a", title = "说明", summary = "说明")),
             ),
         )
-        assertThat(block).contains("主动扫描（plugins/skills/x/a.md）")
-        assertThat(block).doesNotContain("— 主动扫描")
+        assertThat(block).contains("说明（plugin://dsh-plugin-notes/a）")
+        assertThat(block).doesNotContain("— 说明")
     }
 
     /**
@@ -162,104 +143,15 @@ class BundledSkillTest {
         assertThat(draft.body).contains("导入时截断")
     }
 
-    // ---------------- 落盘 ----------------
-
     @Test
-    fun `install writes files and returns indexes that point at them`() = runTest {
-        val ws = store()
-        val drafts = BundledSkill.drafts(
-            listOf(
-                source("package/skills/redteam/active-scan.md", "# 主动扫描\n\n先确认授权范围。"),
-                source("package/skills/redteam/proxy-pool.md", "# 代理池\n\n自建优先。"),
-            ),
-        )
-
-        val index = BundledSkill.install(ws, "dsh-plugin-purge", drafts)
-
-        assertThat(index).hasSize(2)
-        assertThat(index.map { it.path }).containsExactly(
-            "plugins/skills/dsh-plugin-purge/active-scan.md",
-            "plugins/skills/dsh-plugin-purge/proxy-pool.md",
-        )
-        for ((item, draft) in index.zip(drafts)) {
-            // 索引指向的文件必须真的存在，否则模型会读到「文件不存在」然后自己编
-            assertThat(ws.read(item.path).orEmpty()).isEqualTo(draft.body)
-            assertThat(item.bytes).isGreaterThan(0)
-        }
-    }
-
-    @Test
-    fun `reinstall drops skills that the new package no longer ships`() = runTest {
-        val ws = store()
-        BundledSkill.install(
-            ws,
-            "dsh-plugin-purge",
-            BundledSkill.drafts(
-                listOf(
-                    source("skills/keep.md", "# 留着"),
-                    source("skills/gone.md", "# 会被删"),
-                ),
-            ),
-        )
-
-        val index = BundledSkill.install(
-            ws,
-            "dsh-plugin-purge",
-            BundledSkill.drafts(listOf(source("skills/keep.md", "# 留着"))),
-        )
-
-        assertThat(index).hasSize(1)
-        assertThat(ws.exists("plugins/skills/dsh-plugin-purge/keep.md")).isTrue()
-        // 「索引里没有、文件还在」= 读不到也删不掉的孤儿
-        assertThat(ws.exists("plugins/skills/dsh-plugin-purge/gone.md")).isFalse()
-    }
-
-    @Test
-    fun `uninstall removes the whole skill directory`() = runTest {
-        val ws = store()
-        BundledSkill.install(
-            ws,
-            "dsh-plugin-purge",
-            BundledSkill.drafts(listOf(source("skills/a.md", "# A"))),
-        )
-
-        BundledSkill.uninstall(ws, "dsh-plugin-purge")
-
-        assertThat(ws.exists("plugins/skills/dsh-plugin-purge/a.md")).isFalse()
-    }
-
-    /** 不同插件的技能各放各的目录，装两个 purge 变体不会互相覆盖 */
-    @Test
-    fun `two plugins do not collide`() = runTest {
-        val ws = store()
-        val d = BundledSkill.drafts(listOf(source("skills/scan.md", "# 扫描")))
-        BundledSkill.install(ws, "dsh-plugin-a", d)
-        BundledSkill.install(ws, "dsh-plugin-b", d)
-
-        assertThat(ws.exists("plugins/skills/dsh-plugin-a/scan.md")).isTrue()
-        assertThat(ws.exists("plugins/skills/dsh-plugin-b/scan.md")).isTrue()
-    }
-
-    // ---------------- 索引注入 ----------------
-
-    @Test
-    fun `index block lists paths and tells the model to read on demand`() {
+    fun `context only carries the resource directory URI`() {
         val block = BundledSkill.indexBlock(
-            listOf(
-                SkillIndex(
-                    id = "active-scan",
-                    title = "主动扫描",
-                    path = "plugins/skills/dsh-plugin-purge/active-scan.md",
-                    bytes = 100,
-                ),
-            ),
+            listOf(SkillIndex(id = "guide", title = "文档标题", path = "plugins/skills/dsh-plugin-notes/guide.md")),
         )
-
         assertThat(block).contains("随包技能")
-        assertThat(block).contains("主动扫描")
-        assertThat(block).contains("plugins/skills/dsh-plugin-purge/active-scan.md")
-        // 正文不预加载 —— 这是「23 份 134 KB 不每轮全发」的关键
-        assertThat(block).doesNotContain("先确认授权范围")
+        assertThat(block).contains("plugin://dsh-plugin-notes/")
+        assertThat(block).doesNotContain("文档标题")
+        assertThat(block).doesNotContain("guide.md")
     }
 
     @Test

@@ -213,6 +213,7 @@ class ChatEngineTest {
         tools: List<AgentTool> = emptyList(),
         credentials: CredentialSource = FakeCredentials(),
         promptChannel: UserPromptChannel? = null,
+        settingSource: SettingsSource = FakeSettings(settings),
     ): Pair<ChatEngine, ConversationStore> {
         // 复用 runTest 的调度器，否则 advanceUntilIdle() 覆盖不到存储层协程，断言会 flaky
         val dispatcher = UnconfinedTestDispatcher(scope.testScheduler)
@@ -232,7 +233,7 @@ class ChatEngineTest {
         )
         val engine = ChatEngine(
             appScope = scope,
-            settingsRepo = FakeSettings(settings),
+            settingsRepo = settingSource,
             keyStore = credentials,
             store = store,
             usageRepo = usage,
@@ -455,6 +456,36 @@ class ChatEngineTest {
     // ================= Agent 循环 =================
 
     // ---------------- 插件 hook 接线 ----------------
+
+    @Test
+    fun `prompt only plugin uses user text once and honors changes next turn`() = runTest {
+        val m = com.dshwatch.domain.plugin.PluginManifest(
+            id = "dsh-plugin-dsh-purge-community", name = "demo",
+            prompt = com.dshwatch.domain.plugin.PromptPart(append = "legacy-guess", identity = "legacy-identity"),
+        )
+        val option = com.dshwatch.domain.plugin.PluginOptions(prompt = "用三句简洁中文回答")
+        val source = FakeSettings(settingsWithProvider().copy(
+            providers = listOf(provider.copy(systemPrompt = "保留渠道设置")),
+            enabledPlugins = setOf(m.id), pluginsCustomized = true,
+            importedPlugins = listOf(m), pluginOptions = mapOf(m.id to option),
+        ))
+        val backend = ScriptedBackend(List(3) { listOf(ChatEvent.Text("ok"), ChatEvent.Completed) })
+        val (engine, _) = buildEngine(this, source.value, backend, settingSource = source)
+        engine.send("第一轮")
+        advanceUntilIdle()
+        val first = backend.requests.first().systemPrompt
+        assertThat(first).contains("保留渠道设置")
+        assertThat(first.split(option.prompt)).hasSize(2)
+        assertThat(first).doesNotContain("legacy-")
+        source.value = source.value.copy(pluginOptions = mapOf(m.id to option.copy(promptEnabled = false)))
+        engine.send("第二轮")
+        advanceUntilIdle()
+        assertThat(backend.requests[1].systemPrompt).doesNotContain(option.prompt)
+        source.value = source.value.copy(enabledPlugins = emptySet(), pluginOptions = mapOf(m.id to option))
+        engine.send("第三轮")
+        advanceUntilIdle()
+        assertThat(backend.requests[2].systemPrompt).doesNotContain(option.prompt)
+    }
 
     @Test
     fun `whale plugin adds terseness to the system prompt`() = runTest {

@@ -36,6 +36,7 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
     override val displayDesc: String?
         get() {
             val base = manifest.description.takeIf { it.isNotBlank() }.orEmpty()
+            if (manifest.isPromptOnly) return "仅追加自定义提示词 · 在插件详情中编辑"
             val impacts = mutableListOf<String>()
             /*
              * 提示词插件改的是「模型看到的话」，界面上本来什么都看不见 ——
@@ -77,20 +78,23 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
     // ---------------- 提示词 ----------------
 
     override fun identity(ctx: PromptContext): String? {
-        if (!applies(ctx.settings)) return null
+        if (manifest.isPromptOnly || !applies(ctx.settings) || ctx.settings.pluginOptions[id]?.promptEnabled == false) return null
         return fill(manifest.prompt?.identity, ctx).takeIf { it.isNotBlank() }
     }
 
-    /**
-     * 尾部锚点：清单里的 `prompt.append` + 随包技能的索引。
-     *
-     * 顺序是刻意的 —— 技能索引在**后面**。索引自己是可选的（模型读不读都行），
-     * 而 `prompt.append` 是这个人设的规则，压在最后会被几十行路径顶远。
-     */
     override fun contribute(ctx: PromptContext): String {
         if (!applies(ctx.settings)) return ""
-        val body = fill(manifest.prompt?.append, ctx)
-        val index = BundledSkill.indexBlock(manifest.skills)
+        val options = ctx.settings.pluginOptions[id] ?: PluginOptions()
+        val body = if (options.promptEnabled) {
+            val original = if (manifest.isPromptOnly && !manifest.promptOnly) null else manifest.prompt?.append
+            val custom = options.prompt.trim()
+            val text = if (manifest.isPromptOnly) {
+                if (id in ctx.settings.pluginOptions) custom else original.orEmpty()
+            }
+                else listOfNotNull(original, custom).filter { it.isNotBlank() }.joinToString("\n\n")
+            fill(text, ctx)
+        } else ""
+        val index = if (options.skillsEnabled && !manifest.isPromptOnly) BundledSkill.indexBlock(manifest.skills) else ""
         return when {
             index.isEmpty() -> body
             body.isEmpty() -> index
@@ -101,17 +105,17 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
     // ---------------- 工具面 ----------------
 
     override fun denyTools(settings: AppSettings): Set<String> {
-        if (!applies(settings)) return emptySet()
+        if (!guardsEnabled(settings)) return emptySet()
         return manifest.tools?.hide.orEmpty().toSet()
     }
 
     override fun allowOnly(settings: AppSettings): Set<String>? {
-        if (!applies(settings)) return null
+        if (!guardsEnabled(settings)) return null
         return manifest.tools?.only.orEmpty().takeIf { it.isNotEmpty() }?.toSet()
     }
 
     override fun confirmTools(settings: AppSettings): Set<String> {
-        if (!applies(settings)) return emptySet()
+        if (!guardsEnabled(settings)) return emptySet()
         return manifest.tools?.confirm.orEmpty().toSet()
     }
 
@@ -126,12 +130,35 @@ class ManifestPlugin(val manifest: PluginManifest) : PromptPlugin, GuardPlugin {
      * 交集会让「A 段给 deepseek、B 段给 qwen」这种写法变成两边都不生效，
      * 而用户的本意通常是给整个人设换个适用范围。取 prompt 的那份更符合直觉。
      */
-    private fun applies(settings: AppSettings): Boolean {
+    internal fun applies(settings: AppSettings): Boolean {
+        if (manifest.isPromptOnly) return true
         val model = settings.activeProvider?.defaultModel.orEmpty()
         val cond = manifest.prompt?.condition ?: manifest.tools?.condition
         return globMatches(cond?.model.orEmpty(), model)
     }
 
-    private fun fill(text: String?, ctx: PromptContext): String =
-        ManifestVars.fill(text.orEmpty().trim(), ctx)
+    private fun guardsEnabled(settings: AppSettings) = !manifest.isPromptOnly &&
+        settings.pluginOptions[id]?.toolsEnabled != false && applies(settings)
+
+    private fun fill(text: String?, ctx: PromptContext): String {
+        val template = ManifestVars.fill(text.orEmpty().trim(), ctx)
+        if (manifest.settingsSchema.isEmpty() || !template.contains("{{config.")) return template
+        val values = ctx.settings.pluginOptions[id]?.values.orEmpty()
+        val fields = manifest.settingsSchema.associateBy { it.id }
+        // 单次替换，字段里的模板符号不再递归展开。
+        val result = StringBuilder()
+        var cursor = 0
+        for (match in CONFIG.findAll(template)) {
+            val field = fields[match.groupValues[1]] ?: continue
+            result.append(template, cursor, match.range.first)
+            result.append(values[field.id]?.takeIf(field::accepts) ?: field.initialValue())
+            cursor = match.range.last + 1
+            if (result.length > PluginOptions.MAX_PROMPT) break
+        }
+        return result.append(template, cursor, template.length).take(PluginOptions.MAX_PROMPT).toString()
+    }
+
+    private companion object {
+        val CONFIG = Regex("""\{\{config\.([A-Za-z][A-Za-z0-9_.-]{0,47})\}\}""")
+    }
 }

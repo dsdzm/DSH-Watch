@@ -10,6 +10,7 @@ import com.dshwatch.domain.agent.boolOf
 import com.dshwatch.domain.agent.intOf
 import com.dshwatch.domain.agent.rawStrOf
 import com.dshwatch.domain.agent.strOf
+import com.dshwatch.domain.plugin.PluginResourceStore
 import kotlinx.serialization.json.JsonObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,7 +100,7 @@ object WorkspaceTools {
         override val safety = ToolSafety.READ_ONLY
         override val parameters = Schema.obj(
             properties = mapOf(
-                "path" to Schema.str("文件的相对路径，例如 index.html 或 src/app.js"),
+                "path" to Schema.str("文件相对路径，或已启用插件提供的只读 plugin:// 文档地址"),
                 "offset" to Schema.int("从第几个字符开始读，默认 0。读长文件的中段时用", 0, 400_000),
                 "max_chars" to Schema.int("最多返回多少字符，默认 24000", 100, 24000),
             ),
@@ -108,10 +109,15 @@ object WorkspaceTools {
 
         override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
             val path = args.strOf("path") ?: return ToolResult.fail("缺少 path 参数")
-            val scoped = ctx.scope(path) ?: return badWorkspacePath(path)
             val max = (args.intOf("max_chars") ?: WorkspaceStore.MAX_READ_CHARS)
                 .coerceIn(100, WorkspaceStore.MAX_READ_CHARS)
             val offset = (args.intOf("offset") ?: 0).coerceIn(0, 400_000)
+            if (path.startsWith(PluginResourceStore.SCHEME)) {
+                val doc = PluginResourceStore.read(ctx.workspace, ctx.settings(), path)
+                    ?: return ToolResult.fail("文档未获授权、未安装或校验失败，请在插件中心检查。")
+                return ToolResult.ok(doc.drop(offset).take(max))
+            }
+            val scoped = ctx.scope(path) ?: return badWorkspacePath(path)
             // WorkspaceStore.read 只支持「从头读 n 个字符」，这里多读 offset 个再切掉前缀。
             // 单文件上限 256KB，多读这一点内存可以接受，也比新增一套 range API 简单。
             val raw = ctx.workspace.read(scoped, (offset + max).coerceAtMost(400_000 + WorkspaceStore.MAX_READ_CHARS))

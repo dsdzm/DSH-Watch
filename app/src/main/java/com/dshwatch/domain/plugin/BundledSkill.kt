@@ -1,39 +1,8 @@
 package com.dshwatch.domain.plugin
 
-import com.dshwatch.core.Logx
-import com.dshwatch.data.workspace.WorkspaceStore
-
-/**
- * 随包技能：插件带来的「操作手册」正文。
- *
- * ## 和预设、提示词段的区别
- *
- * | | 什么时候进上下文 | 谁决定 |
- * | --- | --- | --- |
- * | `prompt.append` | 每一轮都发 | 插件，无条件 |
- * | `presets` | 用户选中那条预设才发 | 用户 |
- * | **技能** | **模型自己按需读** | 模型 |
- *
- * dsh-purge 把红队演练拆成 23 份 `skills/redteam/&#42;.md`：扫之前要先确认范围、
- * 回连挑哪个端口、代理池怎么建。这些内容**不能**每轮都塞进系统提示 ——
- * 加起来 134 KB，等于每条消息都把整本手册发一遍；也不能做成预设，
- * 因为一次演练要用到其中七八份，而预设是单选题。
- *
- * 所以这里的做法与上游一致：正文落盘，每轮只注入一张**索引**
- * （名字 + 路径 + 一句话），模型需要哪份自己打开。代价是一次读文件，
- * 收益是上下文只多几十行。
- *
- * ## 正文为什么不进清单
- *
- * 清单整块序列化进 DataStore，且有 [PluginManifest.MAX_CHARS] 上限。
- * 23 份技能 134 KB，塞进去要么被截断、要么把上限撑到没有意义。
- * 落盘还有个好处：用户能在工作空间里直接打开看，也能自己改。
- */
+/** 随包文档的解析与逻辑索引。文件由 [PluginResourceStore] 按清单授权，按需读取。 */
 object BundledSkill {
-
-    private const val TAG = "BundledSkill"
-
-    /** 技能正文的落盘目录（相对工作空间根）。与 [PluginLoader.DIR] 同层，便于用户找到 */
+    /** 兼容旧清单的逻辑目录。新安装的正文保存在应用私有目录。 */
     const val DIR = "plugins/skills"
 
     /**
@@ -93,60 +62,12 @@ object BundledSkill {
         return seen.values.toList()
     }
 
-    /**
-     * 写进工作空间，返回清单里要存的索引。
-     *
-     * 写失败的那一份**不进索引** —— 索引里有一条指向不存在文件的路径，
-     * 模型照着读会得到「文件不存在」，然后开始自己编。少一份技能只是少一份，
-     * 指向空气才是真问题。
-     */
-    suspend fun install(
-        workspace: WorkspaceStore,
-        pluginId: String,
-        drafts: List<Draft>,
-    ): List<SkillIndex> {
-        if (drafts.isEmpty()) return emptyList()
-        val out = ArrayList<SkillIndex>(drafts.size)
-        for (d in drafts) {
-            val path = indexPath(pluginId, d.slug)
-            val entry = runCatching { workspace.write(path, d.body) }.getOrElse { t ->
-                Logx.w(TAG, "技能 ${d.slug} 落盘失败，已跳过", t)
-                null
-            } ?: continue
-            out += SkillIndex(
-                id = d.slug,
-                title = d.title,
-                path = path,
-                bytes = entry.size.toInt(),
-                summary = d.summary,
-            )
-        }
-        // 上一版导入留下的旧技能要清掉：换了包之后 slug 可能少了几个，
-        // 不清就会留下「索引里没有、文件还在」的孤儿，模型找不到却占着目录。
-        prune(workspace, pluginId, keep = out.map { it.id }.toSet())
-        return out
-    }
-
-    /** 卸载插件时连带删掉它的技能目录 */
-    suspend fun uninstall(workspace: WorkspaceStore, pluginId: String) {
-        runCatching { prune(workspace, pluginId, keep = emptySet()) }
-    }
-
-    /**
-     * 注入给模型的索引段。
-     *
-     * 三条信息缺一不可：名字（模型据此判断要不要读）、路径（怎么读）、
-     * 一句话说明（正文第一行）。**不**预加载正文 —— 见类注释。
-     */
+    /** 系统提示只放一个目录入口，标题和摘要在 read_file 请求目录时才提供。 */
     fun indexBlock(skills: List<SkillIndex>): String {
-        if (skills.isEmpty()) return ""
-        val lines = skills.joinToString("\n") { s ->
-            val tail = s.summary.takeIf { it.isNotBlank() && it != s.title }?.let { " — $it" }.orEmpty()
-            "- ${s.title}（${s.path}）$tail"
-        }
-        return "## 随包技能\n" +
-            "下面是本插件自带的技能文档。需要时用读文件工具按路径打开，每次只读你要用的那几份，不要全部读进来。\n" +
-            lines
+        val path = skills.firstOrNull()?.path ?: return ""
+        val id = path.removePrefix("$DIR/").substringBefore('/')
+        if (!PluginManifest.ID_PATTERN.matches(id)) return ""
+        return "随包技能（${skills.size} 份只读文档）：如需要，用 read_file 读取目录 ${PluginResourceStore.SCHEME}$id/ 再选读正文。"
     }
 
     fun indexPath(pluginId: String, slug: String): String = "$DIR/$pluginId/$slug.md"
@@ -158,16 +79,6 @@ object BundledSkill {
     fun totalBytes(skills: List<SkillIndex>): Int = skills.sumOf { it.bytes }
 
     // ---------------- 内部 ----------------
-
-    private suspend fun prune(workspace: WorkspaceStore, pluginId: String, keep: Set<String>) {
-        val dir = "$DIR/$pluginId"
-        val listed = runCatching { workspace.list(dir) }.getOrElse { return }
-        for (entry in listed) {
-            if (entry.isDir) continue
-            val name = entry.path.substringAfterLast('/').removeSuffix(".md")
-            if (name !in keep) runCatching { workspace.delete(entry.path) }
-        }
-    }
 
     /** `skills/redteam/active-scan.md` → `active-scan`。取不到就返回 null（跳过这份） */
     internal fun slugOf(path: String): String? {

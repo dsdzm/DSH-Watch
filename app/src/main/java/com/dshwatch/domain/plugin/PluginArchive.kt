@@ -225,6 +225,9 @@ object PluginArchive {
         val manifests = ArrayList<Pair<String, ByteArray>>()
         var pkgText: String? = null
         var pkgName: String? = null
+        var pkgDir: String? = null
+        var promptOnly = false
+        var patch: Pair<String, String>? = null
         var oversized: Pair<String, Int>? = null
 
         /*
@@ -303,22 +306,22 @@ object PluginArchive {
              * 两份真正定义预设的文件被跳过，转译只能回头去 JS 里猜。
              * 这是「读了 160 份源码，预设却全是内部规则说明」的直接原因。
              */
-            val srcOk = isFile && isSourceName(base) &&
+            val srcOk = !promptOnly && isFile && isSourceName(name0) &&
                 size <= CordisTranslator.MAX_FILE &&
                 sources.size < CordisTranslator.MAX_SOURCES &&
                 sourceBytes + size <= CordisTranslator.MAX_TOTAL
-            val assetOk = isFile && isPresetAsset(name0) &&
+            val assetOk = !promptOnly && isFile && isPresetAsset(name0) &&
                 size <= CordisTranslator.MAX_FILE &&
                 assets.size < CordisTranslator.MAX_ASSETS &&
                 assetBytes + size <= CordisTranslator.MAX_ASSET_TOTAL
-            val skillOk = isFile && isSkillAsset(name0) &&
+            val skillOk = !promptOnly && isFile && isSkillAsset(name0) &&
                 size <= CordisTranslator.MAX_FILE &&
                 skills.size < CordisTranslator.MAX_SKILLS &&
                 skillBytes + size <= CordisTranslator.MAX_SKILL_TOTAL
             val wantsSource = srcOk || assetOk || skillOk
             val wantsMeta = size <= MAX_MEMBER && (
                 isMeta ||
-                    (isFile && (base == MANIFEST_NAME || base == "package.json"))
+                    (isFile && (base == MANIFEST_NAME || base == "package.json" || base == "cordis.patch.yml"))
                 )
             val wanted = wantsMeta || wantsSource
 
@@ -357,9 +360,24 @@ object PluginArchive {
                     when {
                         baseName == MANIFEST_NAME && body != null -> manifests += name to body
                         baseName == MANIFEST_NAME -> if (oversized == null) oversized = name to size.toInt()
-                        baseName == "package.json" && body != null -> if (pkgName == null) {
-                            pkgText = String(body, Charsets.UTF_8)
-                            pkgName = packageName(body)
+                        baseName == "package.json" && body != null -> {
+                            val dir = name.removeSuffix(baseName)
+                            if (pkgName == null || dir.count { it == '/' } < pkgDir.orEmpty().count { it == '/' }) {
+                                pkgText = String(body, Charsets.UTF_8)
+                                pkgName = CordisTranslator.metaOf(pkgText).name.ifBlank { packageName(body).orEmpty() }
+                                pkgDir = dir
+                                promptOnly = CordisTranslator.promptOnly(pkgName)
+                                // tar 中源码可能排在包名之前，丢弃已缓存文本，禁止送入候选解析。
+                                if (promptOnly) {
+                                    sources.clear()
+                                    assets.clear()
+                                    skills.clear()
+                                }
+                            }
+                        }
+                        baseName == "cordis.patch.yml" && body != null -> {
+                            val dir = name.removeSuffix(baseName)
+                            if (patch == null || dir.length < patch.first.length) patch = dir to body.toString(Charsets.UTF_8)
                         }
                         body != null && isSourceName(baseName) &&
                             sources.size < CordisTranslator.MAX_SOURCES &&
@@ -395,6 +413,14 @@ object PluginArchive {
          * `examples/` 或 `test/fixtures/` 下再放几份示例清单。取最短路径
          * 等于取「包根那一份」，这也符合打包人的本意。
          */
+        if (promptOnly) {
+            val meta = CordisTranslator.metaOf(pkgText).copy(name = pkgName.orEmpty())
+            return Scan.NpmOnly(meta.name, CordisTranslator.Bundle(
+                meta = meta,
+                sources = emptyList(),
+                patch = patch?.takeIf { it.first == pkgDir }?.second.orEmpty(),
+            ))
+        }
         manifests.minByOrNull { it.first.length }?.let { (path, data) ->
             return Scan.Found(path, String(data, Charsets.UTF_8))
         }

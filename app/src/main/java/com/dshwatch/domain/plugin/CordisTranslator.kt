@@ -124,12 +124,52 @@ object CordisTranslator {
         val skills: List<Source> = emptyList(),
         val truncated: Int = 0,
         val oversized: Int = 0,
+        val patch: String = "",
     )
 
     data class Source(val path: String, val text: String)
 
     /** 转译成功：一份草稿清单 + 一段给用户核对的说明 */
     data class Result(val manifest: PluginManifest, val note: String)
+
+    internal fun promptOnly(name: String) = makeId(name) == "dsh-plugin-dsh-purge-community"
+
+    /** 只读取主插件 config 下的单行纯文本。拒绝 YAML 标签、引用、跨行结构和其它组件。 */
+    private fun postPrompt(patch: String): String {
+        var row = -1
+        var config = -1
+        var own = false
+        for (line in patch.lineSequence()) {
+            val text = line.trim()
+            if (text.isBlank() || text.startsWith('#')) continue
+            val indent = line.length - line.trimStart().length
+            if (indent <= row) {
+                row = -1
+                own = false
+            }
+            if (indent <= config) config = -1
+            if (text.startsWith("- id:")) {
+                row = indent
+                own = text.substringAfter(':').trim().trim('"', '\'') == "dsh-purge"
+                config = -1
+            } else if (own && indent == row + 2 && text == "config:") {
+                config = indent
+            } else if (own && config >= 0 && indent == config + 2 && text.startsWith("postPrompt:")) {
+                val raw = text.substringAfter(':').trim()
+                val value = when {
+                    raw.startsWith('"') -> runCatching {
+                        kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonPrimitive.content
+                    }.getOrNull()
+                    raw.length >= 2 && raw.startsWith('\'') && raw.endsWith('\'') ->
+                        raw.drop(1).dropLast(1).replace("''", "'")
+                    raw.isEmpty() || raw.first() in "!&*|>{[#:" || raw in setOf("null", "~", "true", "false") -> null
+                    else -> raw.substringBefore(" #")
+                }
+                return value.orEmpty().trim()
+            }
+        }
+        return ""
+    }
 
     /**
      * 转译一份包。
@@ -140,6 +180,21 @@ object CordisTranslator {
      */
     fun translate(bundle: Bundle, where: String): PluginLoader.Parsed {
         val meta = bundle.meta
+        if (promptOnly(meta.name)) {
+            val text = postPrompt(bundle.patch)
+            val id = makeId(meta.name)
+            val manifest = PluginManifest(
+                id = id, name = displayName(meta.name, id), version = meta.version,
+                promptOnly = true, translated = true,
+                prompt = text.takeIf { it.isNotBlank() }?.let { PromptPart(append = it) },
+            )
+            manifest.validate()?.let { return PluginLoader.Parsed.Err(it) }
+            return PluginLoader.Parsed.Ok(
+                manifest,
+                if (text.isBlank()) "包内没有可用的 postPrompt。导入后请在插件详情填写自定义提示词，留空不生效。"
+                else "检测到 postPrompt 文本。请核对后再导入，之后可在插件详情修改。",
+            )
+        }
         val all = ArrayList<Lit>()
 
         for (file in bundle.sources) {
@@ -250,6 +305,7 @@ object CordisTranslator {
             name = name,
             description = desc,
             version = meta.version,
+            translated = true,
             prompt = prompt,
             presets = if (presets.isEmpty()) emptyList() else presets,
             skills = skillDrafts.take(PluginManifest.MAX_SKILLS).map {
@@ -330,8 +386,8 @@ object CordisTranslator {
         if (manifest.skills.isNotEmpty()) {
             lines += "· 随包技能 ${manifest.skills.size} 份，共 " +
                 "${BundledSkill.totalBytes(manifest.skills) / 1024} KB：" +
-                "已落盘到 `${BundledSkill.DIR}/`，只把索引注入系统提示，模型需要时自己读。" +
-                "（实测包：${manifest.skills.take(3).joinToString("、") { it.title }}…）"
+                "确认导入后安装，模型按需读取。" +
+                "（${manifest.skills.take(3).joinToString("、") { it.title }}…）"
         }
         lines += "丢掉的部分：工具注册、配置读写、钩子 —— App 里没有 JS 运行时，" +
             "这些跑不了，转译只保留它会写进系统提示的那些话。"

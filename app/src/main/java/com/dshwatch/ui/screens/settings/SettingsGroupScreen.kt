@@ -49,10 +49,6 @@ import com.dshwatch.domain.bili.BiliImages
 import com.dshwatch.domain.bili.BiliMode
 import com.dshwatch.domain.bili.BiliModes
 import com.dshwatch.domain.bili.BiliTones
-import com.dshwatch.domain.plugin.BundledSkill
-import com.dshwatch.domain.plugin.PluginLoader
-import com.dshwatch.domain.plugin.PluginManifest
-import com.dshwatch.domain.plugin.PluginRegistry
 import com.dshwatch.domain.model.Appearances
 import com.dshwatch.domain.model.AppSettings
 import com.dshwatch.domain.model.ChatLayouts
@@ -111,6 +107,7 @@ internal object SettingsGroups {
     const val RUNTIME = "runtime"
     const val CONNECTION = "connection"
     const val PLUGINS = "plugins"
+    const val PLUGIN_DETAIL = "plugin/"
     const val MCP = "mcp"
     const val BILI = "bili"
     const val QQ = "qq"
@@ -129,11 +126,13 @@ internal object SettingsGroups {
         FILES -> s.groupFiles
         DATA -> if (s.isChinese) "数据管理" else "Data"
         RUNTIME -> s.groupRuntime
-        PLUGINS -> s.groupPlugins
+        PLUGINS -> if (s.isChinese) "插件中心" else "Plugin center"
         MCP -> s.groupMcp
         BILI -> s.groupBili
         QQ -> s.groupQq
-        else -> s.groupConnection
+        else -> if (id.startsWith(PLUGIN_DETAIL)) {
+            if (s.isChinese) "插件详情" else "Plugin details"
+        } else s.groupConnection
     }
 }
 
@@ -217,11 +216,13 @@ fun SettingsGroupScreen(
             SettingsGroups.FILES -> FilesGroup(settings, update, container, nav, s)
             SettingsGroups.DATA -> DataGroup(container, s)
             SettingsGroups.RUNTIME -> RuntimeGroup(settings, update, profile, s)
-            SettingsGroups.PLUGINS -> PluginsGroup(settings, update, container, s)
+            SettingsGroups.PLUGINS -> PluginCenterScreen(settings, update, container, nav, s)
             SettingsGroups.MCP -> McpGroup(settings, update, container, s)
             SettingsGroups.BILI -> BiliGroup(settings, update, container, nav, s)
             SettingsGroups.QQ -> QqGroup(settings, update, container, s)
-            else -> ConnectionGroup(settings, update, container, nav, s)
+            else -> if (groupId.startsWith(SettingsGroups.PLUGIN_DETAIL)) {
+                PluginDetails(groupId.removePrefix(SettingsGroups.PLUGIN_DETAIL), settings, container)
+            } else ConnectionGroup(settings, update, container, nav, s)
         }
     }
 
@@ -1413,218 +1414,6 @@ private fun RuntimeGroup(
 // ---------------------------------------------------------------------------
 // 7. 插件
 // ---------------------------------------------------------------------------
-
-/**
- * 导入成功后那句提示里的影响面。
- *
- * 用户粘完一份清单，最想知道的是「它动了什么」。只说「已导入」等于
- * 让他自己去翻，而清单原文可能有一屏那么长。
- */
-/**
- * 「这个插件到底动了什么」。
- *
- * 这一行是导入后唯一会主动读到的字，所以必须**把看不见的那部分也说出来**：
- * dsh-purge 那种包转译后 `prompt` 是空的、真正的正文在 `presets` 里，
- * 如果只写「已导入」，用户会以为装上就生效了，然后去别处找原因 ——
- * 实测过的第一反应就是「装了没反应」。
- */
-private fun impactOf(m: PluginManifest): String {
-    val t = m.tools
-    val parts = buildList {
-        if (t != null) {
-            if (t.hide.isNotEmpty()) add("禁用 ${t.hide.size} 个工具")
-            if (t.only.isNotEmpty()) add("只保留 ${t.only.size} 个工具")
-            if (t.confirm.isNotEmpty()) add("${t.confirm.size} 个改为每次确认")
-        }
-        val promptChars = m.prompt.let { (it?.identity?.length ?: 0) + (it?.append?.length ?: 0) }
-        if (promptChars > 0) add("系统提示 +$promptChars 字")
-        if (m.presets.isNotEmpty()) add("带 ${m.presets.size} 条预设")
-        if (m.skills.isNotEmpty()) add("带 ${m.skills.size} 份技能")
-    }
-    if (parts.isEmpty()) return ""
-    val tail = "：" + parts.joinToString("、")
-    /*
-     * 只带预设的插件是「装了但还没生效」的典型。
-     *
-     * 预设是单选题：不选中一条，系统提示一个字都不会变。这一句必须跟着
-     * 导入提示一起给，否则用户会以为开关打开就够了。
-     */
-    return if (m.prompt == null && m.presets.isNotEmpty()) {
-        "$tail —— 开关只是让它出现在预设列表里，还要在「供应商 → 提示词 → 预设」里选一条才生效"
-    } else {
-        tail
-    }
-}
-
-/**
- * 插件开关。
- *
- * 每个开关下面都写清"它到底改了模型的什么" —— 这一页真正的风险不是点错，
- * 而是**开了却不知道开了什么**，之后发现"模型怎么突然话少了/数据变样了"，
- * 却联想不到这里。
- */
-@Composable
-private fun PluginsGroup(
-    settings: AppSettings,
-    update: Update,
-    container: AppContainer,
-    s: AppStrings,
-) {
-    val scope = rememberCoroutineScope()
-    val enabled = settings.pluginsResolved(PluginRegistry.defaultEnabled())
-    val all = PluginRegistry.allFor(settings)
-    var notice by remember { mutableStateOf<String?>(null) }
-    var scanning by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf(false) }
-
-    SettingCard {
-        all.forEach { plugin ->
-            SwitchRow(
-                title = plugin.displayName ?: s.pluginTitle(plugin.id),
-                subtitle = plugin.displayDesc ?: s.pluginDesc(plugin.id),
-                checked = plugin.id in enabled,
-                onCheckedChange = { on ->
-                    val next = if (on) enabled + plugin.id else enabled - plugin.id
-                    update { it.copy(enabledPlugins = next, pluginsCustomized = true) }
-                },
-            )
-        }
-    }
-
-    /*
-     * 声明式插件从工作空间的 plugins/ 目录读。
-     *
-     * 不做文件监听：手表上「改完立刻生效」的收益，抵不过一个常驻 watch 的耗电。
-     * 用户改完清单回来点一下，是这条链路上唯一需要记住的操作。
-     */
-    Spacer(Modifier.height(6.dp))
-    SettingCard {
-        SettingRow(
-            title = "导入插件",
-            subtitle = notice ?: "从剪贴板或链接装一份清单",
-            trailing = "＋",
-            showDivider = true,
-            onClick = { importing = true },
-        )
-        SettingRow(
-            title = if (scanning) "正在扫描…" else "重新扫描插件目录",
-            subtitle = "把 JSON 放进工作空间的 plugins/ 目录，点这里加载",
-            trailing = "↻",
-            onClick = {
-                if (!scanning) {
-                    scanning = true
-                    scope.launch {
-                        val scan = PluginLoader.scan(container.workspaceStore)
-                        update { it.copy(pluginManifests = scan.manifests) }
-                        notice = when {
-                            scan.errors.isNotEmpty() -> scan.errors.first()
-                            scan.manifests.isEmpty() -> "plugins/ 里没有可用的清单"
-                            else -> "已加载 ${scan.manifests.size} 个插件，开关在上面"
-                        }
-                        scanning = false
-                    }
-                }
-            },
-        )
-        // 导入的插件在文件系统里没有对应文件，删不掉就只能清空设置
-        if (settings.importedPlugins.isNotEmpty()) {
-            SettingRow(
-                title = "移除导入的插件",
-                subtitle = "已导入 ${settings.importedPlugins.size} 个",
-                trailing = "－",
-                showDivider = true,
-                onClick = { removing = true },
-            )
-        }
-    }
-
-    /*
-     * 插件包：选文件要先关掉弹窗 —— 内置浏览器挂在 Activity 内容里，
-     * 而弹窗是独立 Window，不关就整块挡住。选完把 uri 递回去重新打开。
-     */
-    var pluginPick by remember { mutableStateOf<Uri?>(null) }
-    val pluginPicking = rememberFilePicking()
-
-    if (importing) {
-        PluginImportDialog(
-            workspace = container.workspaceStore,
-            picked = pluginPick,
-            onPickedConsumed = { pluginPick = null },
-            onBrowse = {
-                importing = false
-                pluginPicking.pick(
-                    mime = "*/*",
-                    filter = { isPluginFile(it.name) },
-                ) { uri ->
-                    pluginPick = uri
-                    importing = true
-                }
-            },
-            onDismiss = { importing = false },
-            onImported = { m ->
-                if (settings.importedPlugins.size >= PluginRegistry.MAX_MANIFESTS &&
-                    settings.importedPlugins.none { it.id == m.id }
-                ) {
-                    notice = "最多导入 ${PluginRegistry.MAX_MANIFESTS} 个，先移除一个"
-                    return@PluginImportDialog
-                }
-                update { cur ->
-                    cur.copy(
-                        importedPlugins = cur.importedPlugins.filterNot { it.id == m.id } + m,
-                    )
-                }
-                notice = "已导入「${m.name}」${impactOf(m)}，开关在上面（默认关闭）"
-            },
-        )
-    }
-
-    if (removing) {
-        PluginRemoveDialog(
-            manifests = settings.importedPlugins,
-            onDismiss = { removing = false },
-            onRemove = { m ->
-                update { cur -> cur.copy(importedPlugins = cur.importedPlugins.filterNot { it.id == m.id }) }
-                // 开关状态也要一起清：留着 id 在 enabledPlugins 里，导入同 id 的新版本会「自动开着」
-                update { cur -> cur.copy(enabledPlugins = cur.enabledPlugins - m.id) }
-                /*
-                 * 技能正文在磁盘上，删清单不会删文件。
-                 *
-                 * 不清的话，用户在 `plugins/skills/<id>/` 里留下一堆读不到也删不掉的
-                 * 旧手册；下次装同一个 id 的新版本，索引里没有的旧文件还在目录里躺着。
-                 */
-                if (m.skills.isNotEmpty()) {
-                    scope.launch { BundledSkill.uninstall(container.workspaceStore, m.id) }
-                }
-                notice = "已移除「${m.name}」"
-                if (settings.importedPlugins.size <= 1) removing = false
-            },
-        )
-    }
-
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = s.pluginsHint,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.outline,
-        modifier = Modifier.padding(horizontal = 4.dp),
-    )
-
-    // 「恢复默认」只在用户动过开关之后才出现 —— 没动过时它是个无意义的按钮
-    if (settings.pluginsCustomized) {
-        Spacer(Modifier.height(6.dp))
-        SettingCard {
-            SettingRow(
-                title = "恢复默认开关",
-                subtitle = "开启「结果裁剪」与「极简回复」，其余关闭",
-                trailing = "↺",
-                onClick = {
-                    update { it.copy(pluginsCustomized = false, enabledPlugins = emptySet()) }
-                },
-            )
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // 8. 连接与关于
