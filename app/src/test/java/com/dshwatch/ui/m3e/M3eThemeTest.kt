@@ -242,18 +242,21 @@ class M3eThemeTest {
         assertThat(src).contains("SwitchRow(")
     }
 
+    /**
+     * 对话页顶栏加到五颗时，M3E 的命中区必须降档。
+     *
+     * 圆屏那一行的弦宽约 189dp。五颗 44dp = 220dp，两端的图标会被圆周切掉 ——
+     * 而且**不会报错**，只是在某些表上看着"图标缺了个角"。
+     */
     @Test
-    fun `手表顶栏保留三个入口且更多菜单仍能访问原操作`() {
-        for (file in listOf("screens/chat/ChatScreen.kt", "m3e/screens/M3eChatScreen.kt")) {
-            val src = File("src/main/java/com/dshwatch/ui/$file").readText()
-            val bar = src.substringAfter("actions = {").substringBefore("bottomOverlay =")
-            assertThat(bar).contains("s.navSessions")
-            assertThat(bar).contains("s.newChat")
-            assertThat(bar).contains("Icons.Filled.MoreHoriz")
-            val menu = src.substringAfter("if (showActions) {").substringBefore("buttons = {")
-            assertThat(menu).contains("showScenePicker = true")
-            assertThat(menu).contains("showContext = true")
-            assertThat(menu).contains("nav.push(Screen.Settings)")
-        }
+    fun `五颗动作时 M3E 顶栏降档`() {
+        val f = File("src/main/java/com/dshwatch/ui/screens/chat/ChatScreen.kt")
+        val src = f.readText()
+            .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+            .replace(Regex("//[^\\n]*"), "")
+
+        assertThat(src).contains("denseBar")
+        assertThat(src).contains("diameter = if (denseBar) 36.dp else 44.dp")
+        assertThat(src).contains("iconSize = if (denseBar) 24.dp else 26.dp")
     }
 }

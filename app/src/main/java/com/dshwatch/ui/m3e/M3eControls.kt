@@ -334,17 +334,21 @@ fun M3eSegmentedRow(
 }
 
 /** 小标签。选中 = 实心主色，未选中 = 描边 */
+// 聊天页的模型和 Agent 按钮共用一行，其他页面保留较大的触控区。
+internal val LocalCompactChatControls = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 fun M3eChip(
     text: String,
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
+    val sizing = if (LocalCompactChatControls.current) Modifier.height(32.dp) else Modifier.heightIn(min = 44.dp)
     if (selected) {
         FilledTonalButton(
             onClick = onClick ?: {},
             enabled = onClick != null,
-            modifier = Modifier.heightIn(min = 44.dp),
+            modifier = sizing,
             contentPadding = PaddingValues(horizontal = 12.dp),
             label = {
                 Text(
@@ -359,7 +363,7 @@ fun M3eChip(
         OutlinedButton(
             onClick = onClick ?: {},
             enabled = onClick != null,
-            modifier = Modifier.heightIn(min = 44.dp),
+            modifier = sizing,
             contentPadding = PaddingValues(horizontal = 12.dp),
             border = BorderStroke(1.dp, W3.colorScheme.outlineVariant),
             label = {
@@ -1053,11 +1057,12 @@ fun M3eDialogRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val compact = LocalCompactChatControls.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .heightIn(min = if (compact) 40.dp else 48.dp)
+            .clip(RoundedCornerShape(if (compact) 14.dp else 20.dp))
             .then(
                 if (selected) {
                     Modifier.background(W3.colorScheme.primaryContainer.copy(alpha = 0.45f))

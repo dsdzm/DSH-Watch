@@ -49,7 +49,9 @@ fun M3ePage(
         // 它们还没做 M3E 版，回落经典实现（控件仍是 M3E 的）。
         Screen.Chat -> {
             if (Scenes.of(settings.useScene) != Scenes.CODING) return false
-            M3eChatScreen(container = container, settings = settings, nav = nav)
+            androidx.compose.runtime.CompositionLocalProvider(LocalCompactChatControls provides true) {
+                M3eChatScreen(container = container, settings = settings, nav = nav)
+            }
             return true
         }
 

@@ -120,7 +120,6 @@ fun M3eScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable () -> Unit)? = null,
     bottomOverlay: Boolean = false,
-    bottomInset: Dp = 8.dp,
     /**
      * 顶栏形态。
      *
@@ -258,7 +257,7 @@ fun M3eScaffold(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = bottomInset),
+                            .padding(bottom = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         bottom()
