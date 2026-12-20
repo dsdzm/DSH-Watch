@@ -225,7 +225,7 @@ fun PhoneRoleplayChatScreen(
     }
     var landed by remember { mutableStateOf(false) }
     LaunchedEffect(current.id) { landed = false }
-    LaunchedEffect(messages.size, live.text.length, streaming) {
+    LaunchedEffect(current.id, messages.size, messages.lastOrNull()?.id) {
         if (messages.isEmpty()) return@LaunchedEffect
         val target = messages.size
         val mine = messages.lastOrNull()?.role == Role.USER
@@ -234,7 +234,7 @@ fun PhoneRoleplayChatScreen(
             landed = true
             return@LaunchedEffect
         }
-        if (!mine && !atBottom) return@LaunchedEffect
+        if (!mine && (streaming || !settings.autoScroll || !atBottom || listState.isScrollInProgress)) return@LaunchedEffect
         runCatching { listState.scrollToItem(target) }
     }
 

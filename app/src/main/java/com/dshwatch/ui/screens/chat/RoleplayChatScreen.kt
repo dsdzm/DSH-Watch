@@ -170,7 +170,7 @@ fun RoleplayChatScreen(
      */
     var landedAtTail by remember { mutableStateOf(false) }
     LaunchedEffect(conversation?.id) { landedAtTail = false }
-    LaunchedEffect(messages.size, live.text.length, streaming) {
+    LaunchedEffect(conversation?.id, messages.size, messages.lastOrNull()?.id) {
         if (messages.isEmpty()) return@LaunchedEffect
         // 最后一条是自己刚发的：无条件跟到底。
         // 输入框刚收起/弹起时视口高度在变，atBottom 常常是 false，
@@ -182,7 +182,7 @@ fun RoleplayChatScreen(
             landedAtTail = true
             return@LaunchedEffect
         }
-        if (!mine && !atBottom) return@LaunchedEffect
+        if (!mine && (streaming || !settings.autoScroll || !atBottom || listState.isScrollInProgress)) return@LaunchedEffect
         runCatching { listState.scrollToItem(messages.size) }
     }
 

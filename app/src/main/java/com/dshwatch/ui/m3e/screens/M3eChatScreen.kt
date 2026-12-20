@@ -189,12 +189,12 @@ fun M3eChatScreen(
     var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
     val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
     var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
-    LaunchedEffect(conversation?.id, turns.size, live?.text?.length, live?.reasoning?.length, streaming, lastUserId) {
+    LaunchedEffect(conversation?.id, turns.size, lastUserId) {
         if (turns.isEmpty()) return@LaunchedEffect
         val newUserMessage = seenUserId != lastUserId
         seenUserId = lastUserId
         val tailVisible = listState.layoutInfo.visibleItems.any { it.index == listState.layoutInfo.totalItemsCount - 1 }
-        if (!landedAtTail || newUserMessage || (settings.autoScroll && tailVisible)) {
+        if (!landedAtTail || newUserMessage || (!streaming && settings.autoScroll && tailVisible && !listState.isScrollInProgress)) {
             listState.requestScrollToItem(turns.size + 1)
             landedAtTail = true
         }

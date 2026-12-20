@@ -49,7 +49,7 @@ class ChatScrollAndCardTest {
                 assertThat(body).contains("messages.lastOrNull()?.role == Role.USER")
             } else {
                 assertThat(body).contains("seenUserId != lastUserId")
-                assertThat(body).contains("newUserMessage || (settings.autoScroll && tailVisible)")
+                assertThat(body).contains("newUserMessage || (!streaming && settings.autoScroll && tailVisible && !listState.isScrollInProgress)")
             }
         }
     }
@@ -64,7 +64,12 @@ class ChatScrollAndCardTest {
             "ui/m3e/screens/M3eChatScreen.kt" to "requestScrollToItem(turns.size + 1)",
         )
         targets.forEach { (path, needle) ->
-            assertThat(code(path)).contains(needle)
+            val body = code(path)
+            assertThat(body).contains(needle)
+            // 正文和展开的思维链增量都不能重新定位外层列表。
+            val effect = body.substringBefore(needle).substringAfterLast("LaunchedEffect(").substringBefore(" {")
+            assertThat(effect).doesNotContain("live")
+            assertThat(effect).doesNotContain("streaming")
         }
     }
 
