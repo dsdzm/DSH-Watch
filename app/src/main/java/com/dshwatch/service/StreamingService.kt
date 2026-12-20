@@ -756,6 +756,42 @@ class StreamingService : Service() {
          * 手表上最难受的不是慢，是「不知道跑完没有、要不要抬腕看」。
          * 所以只在用户明确打开开关时发，避免变成打扰。
          */
+        fun setApprovalReminder(context: Context, pending: Boolean) {
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                if (!pending) {
+                    manager.cancel(APPROVAL_NOTIFICATION_ID)
+                    return
+                }
+                val chinese = context.resources.configuration.locales[0].language == "zh"
+                val title = if (chinese) "任务等待授权" else "Task needs approval"
+                if (manager.getNotificationChannel(APPROVAL_CHANNEL) == null) {
+                    manager.createNotificationChannel(NotificationChannel(
+                        APPROVAL_CHANNEL, title, NotificationManager.IMPORTANCE_HIGH,
+                    ).apply {
+                        setSound(null, null)
+                        enableVibration(true)
+                    })
+                }
+                val open = PendingIntent.getActivity(
+                    context, APPROVAL_NOTIFICATION_ID,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                manager.notify(APPROVAL_NOTIFICATION_ID, NotificationCompat.Builder(context, APPROVAL_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(title)
+                    .setContentText(if (chinese) "点此返回应用处理授权" else "Tap to review the request")
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .build())
+            }.onFailure { Logx.w(TAG, "授权通知失败：${it.message}") }
+        }
+
+        private const val APPROVAL_NOTIFICATION_ID = 4456
+        private const val APPROVAL_CHANNEL = "dsh_tool_approval"
+
         fun notifyDone(context: Context) {
             runCatching {
                 val manager =

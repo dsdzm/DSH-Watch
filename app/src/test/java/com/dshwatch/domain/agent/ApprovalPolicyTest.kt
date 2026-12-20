@@ -85,19 +85,19 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    fun `cloud build always asks, even if auto-approved`() {
+    fun `cloud build remembers always allow`() {
         val need = ApprovalPolicy.needsApproval(
             settings(AgentMode.AUTO_ALL, autoApproved = setOf("cloud_build")),
             "cloud_build", ToolSafety.NETWORK, args(null), emptySet(),
         )
-        assertThat(need).isTrue()
+        assertThat(need).isFalse()
     }
 
     @Test
-    fun `cloud job also always asks`() {
+    fun `cloud job needs its own first approval`() {
         assertThat(
             ApprovalPolicy.needsApproval(
-                settings(AgentMode.AUTO_ALL), "cloud_job", ToolSafety.NETWORK, args(null), emptySet()
+                settings(AgentMode.AUTO_ALL, autoApproved = setOf("cloud_build")), "cloud_job", ToolSafety.NETWORK, args(null), emptySet()
             )
         ).isTrue()
     }

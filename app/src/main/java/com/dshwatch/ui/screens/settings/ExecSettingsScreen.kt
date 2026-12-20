@@ -330,7 +330,7 @@ fun ExecSettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "云端编译会把源码发到该仓库并运行在 GitHub 的机器上；" +
-                        "只有在你确认后才会发出。产物下载回工作空间的 artifacts/ 目录。",
+                        "首次运行需要确认，选择「始终允许」后会记住授权。产物下载回工作空间的 artifacts/ 目录。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),

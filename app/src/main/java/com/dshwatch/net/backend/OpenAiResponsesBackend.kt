@@ -199,7 +199,7 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
         put("model", r.model)
         if (r.systemPrompt.isNotBlank()) put("instructions", r.systemPrompt)
         putJsonArray("input") {
-            TurnSanitizer.sanitize(r.history).forEach { addTurn(it, r.provider.visionInput) }
+            TurnSanitizer.sanitize(r.history).forEach { addTurn(it, r.provider.acceptsImages(r.model)) }
         }
         put("max_output_tokens", r.maxTokens)
         put("stream", streaming)
@@ -210,9 +210,11 @@ class OpenAiResponsesBackend(private val json: Json) : ChatBackend {
          * 不是常规路径。
          */
         val reasoningModel = isReasoningModel(r.model)
-        if ("temperature" !in dropped && !reasoningModel) put("temperature", r.temperature.toDouble())
-        if ("top_p" !in dropped && !reasoningModel) put("top_p", r.topP.toDouble())
-        if ("reasoning" !in dropped && (r.reasoningEffort.wire != null || reasoningModel)) {
+        val capabilities = r.provider.modelCapabilities[r.model]
+        val sendSampling = capabilities?.temperature ?: !reasoningModel
+        if ("temperature" !in dropped && sendSampling) put("temperature", r.temperature.toDouble())
+        if ("top_p" !in dropped && sendSampling) put("top_p", r.topP.toDouble())
+        if ("reasoning" !in dropped && (capabilities?.reasoning ?: (r.reasoningEffort.wire != null || reasoningModel))) {
             putJsonObject("reasoning") {
                 r.reasoningEffort.wire?.let { put("effort", it) }
                 // 不带 summary 就拿不到 reasoning_summary_text.delta，思考过程会是空的

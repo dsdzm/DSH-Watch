@@ -9,6 +9,7 @@ import com.dshwatch.domain.fish.FishProactiveSchedule
 import com.dshwatch.domain.device.DeviceControlHub
 import com.dshwatch.service.StreamingService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -62,14 +63,19 @@ class DshWatchApp : Application() {
 
         // 生成开始 / 结束时同步前台服务，保证手表锁屏后不被冻结
         container.engine.onStreamingChanged = { streaming ->
-            if (container.settings.value.foregroundService) {
-                if (streaming) {
-                    StreamingService.start(this)
-                } else {
-                    StreamingService.stop(this)
-                    // 跑完给一条通知：手表上没人愿意反复抬腕确认「到底完没完」
-                    if (container.settings.value.biliNotifyDone) StreamingService.notifyDone(this)
-                }
+            if (streaming) {
+                if (container.settings.value.foregroundService) StreamingService.start(this)
+            } else {
+                StreamingService.stop(this)
+                if (container.settings.value.biliNotifyDone) StreamingService.notifyDone(this)
+            }
+        }
+
+        container.appScope.launch {
+            combine(container.engine.approval, container.dshLink.approvals) { local, remote ->
+                local?.let { "local:${it.callId}" } ?: remote.firstOrNull()?.let { "remote:${it.eventId}" }
+            }.distinctUntilChanged().collect { approvalId ->
+                StreamingService.setApprovalReminder(this@DshWatchApp, approvalId != null)
             }
         }
 

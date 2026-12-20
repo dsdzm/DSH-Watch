@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
  * |---|---|
  * | `run_script` + `language=shell` | **无论什么模式都要确认**；用户可选「本会话允许」，之后本会话内不再问 |
  * | `run_script` + `js` / `python` | 按 Agent 模式（全自动直接跑） |
- * | `cloud_build` / `cloud_job` | **始终确认** —— 会把代码发到外部仓库，且一次构建要几分钟 |
+ * | `cloud_build` / `cloud_job` | 首次确认，用户选择「始终允许」后记住 |
  * | `bili_reply` / `bili_dm` | **从不确认** —— 用户明确要求全自动；护栏改成「模式开关 + 每日发言上限 + 判重 + 风格闸门」 |
  * | 其他 | 按模式与安全等级（只读自动模式下只读工具免问） |
  *
@@ -32,8 +32,8 @@ import kotlinx.serialization.json.JsonObject
  */
 object ApprovalPolicy {
 
-    /** 无论模式与「总是允许」如何，都必须确认的工具 */
-    val ALWAYS_CONFIRM: Set<String> = setOf("cloud_build", "cloud_job")
+    /** 无论 Agent 模式如何，均需首次显式授权的工具 */
+    private val EXPLICIT_GRANT: Set<String> = setOf("cloud_build", "cloud_job")
 
     /**
      * 永不确认的工具（用户显式要求全自动）。
@@ -141,10 +141,8 @@ object ApprovalPolicy {
         }
         // B站发言：模式与配额在工具里已经拦过，这里不再打断
         if (toolName in AUTO_ALLOW) return false
-        // 云端：发代码到外部 + 耗时操作，始终确认
-        if (toolName in ALWAYS_CONFIRM) return true
-
         if (toolName in settings.autoApprovedTools) return false
+        if (toolName in EXPLICIT_GRANT) return true
         return when (settings.agentMode) {
             AgentMode.OFF, AgentMode.AUTO_ALL -> false
             AgentMode.ASK_EVERY_STEP -> true

@@ -35,6 +35,7 @@ import com.dshwatch.core.Ids
 import com.dshwatch.domain.PromptPresets
 import com.dshwatch.domain.model.AppSettings
 import com.dshwatch.domain.model.Provider
+import com.dshwatch.domain.model.ModelCapabilities
 import com.dshwatch.domain.model.ProviderType
 import com.dshwatch.domain.model.ReasoningEffort
 import com.dshwatch.domain.model.UserAgentMode
@@ -78,6 +79,7 @@ fun ProviderEditScreen(
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
+    var showModelOptions by remember(providerId) { mutableStateOf(false) }
 
     val existing = remember(providerId) {
         providerId?.let { id -> settings.providers.firstOrNull { it.id == id } }
@@ -636,76 +638,99 @@ fun ProviderEditScreen(
                 Spacer(Modifier.height(4.dp))
             }
 
-            SectionHeader("生成参数")
-            SettingCard {
-                StepperRow(
-                    title = s.temperature,
-                    value = String.format(Locale.US, "%.1f", draft.temperature),
-                    onDecrease = {
-                        draft = draft.copy(temperature = (draft.temperature - 0.1f).coerceAtLeast(0f))
-                    },
-                    onIncrease = {
-                        draft = draft.copy(temperature = (draft.temperature + 0.1f).coerceAtMost(2f))
-                    },
+            if (draft.requiresModel) SettingCard {
+                SettingRow(
+                    title = if (s.isChinese) "模型能力与生成参数" else "Model capabilities and generation",
+                    trailing = if (showModelOptions) "⌃" else "⌄",
+                    onClick = { showModelOptions = !showModelOptions },
                 )
-                StepperRow(
-                    title = s.maxTokens,
-                    value = Fmt.tokens(draft.maxTokens),
-                    onDecrease = {
-                        draft = draft.copy(maxTokens = (draft.maxTokens - 256).coerceAtLeast(128))
-                    },
-                    onIncrease = {
-                        draft = draft.copy(maxTokens = (draft.maxTokens + 256).coerceAtMost(32_768))
-                    },
-                )
-                StepperRow(
-                    title = s.contextWindow,
-                    value = Fmt.tokens(draft.contextWindow),
-                    onDecrease = {
-                        draft = draft.copy(contextWindow = (draft.contextWindow - 16_384).coerceAtLeast(8_192))
-                    },
-                    onIncrease = {
-                        draft = draft.copy(contextWindow = (draft.contextWindow + 16_384).coerceAtMost(2_000_000))
-                    },
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = s.reasoningEffort,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(4.dp))
-                SegmentedRow(
-                    options = listOf("默认", "低", "中", "高"),
-                    selectedIndex = when (draft.reasoningEffort) {
-                        ReasoningEffort.DEFAULT -> 0
-                        ReasoningEffort.LOW -> 1
-                        ReasoningEffort.MEDIUM -> 2
-                        ReasoningEffort.HIGH -> 3
-                    },
-                    onSelect = { index ->
-                        draft = draft.copy(
-                            reasoningEffort = when (index) {
-                                1 -> ReasoningEffort.LOW
-                                2 -> ReasoningEffort.MEDIUM
-                                3 -> ReasoningEffort.HIGH
-                                else -> ReasoningEffort.DEFAULT
-                            }
-                        )
-                    },
-                )
-                Spacer(Modifier.height(6.dp))
-                SwitchRow(
-                    title = s.streamEnabled,
-                    checked = draft.stream,
-                    onCheckedChange = { draft = draft.copy(stream = it) },
-                )
-                SwitchRow(
-                    title = s.requestUsage,
-                    subtitle = "让服务端在流式响应末尾带上 usage",
-                    checked = draft.requestUsageInStream,
-                    onCheckedChange = { draft = draft.copy(requestUsageInStream = it) },
-                )
+                if (showModelOptions) {
+                    val model = draft.defaultModel
+                    if (model.isNotBlank()) {
+                        val capabilities = draft.modelCapabilities[model] ?: ModelCapabilities()
+                        fun updateCapabilities(value: ModelCapabilities) {
+                            draft = draft.copy(modelCapabilities = draft.modelCapabilities + (model to value))
+                        }
+                        Text(model, style = MaterialTheme.typography.labelSmall)
+                        CapabilityRow(if (s.isChinese) "支持图片输入" else "Image input", capabilities.images) {
+                            updateCapabilities(capabilities.copy(images = it))
+                        }
+                        CapabilityRow(s.reasoningEffort, capabilities.reasoning) {
+                            updateCapabilities(capabilities.copy(reasoning = it))
+                        }
+                        CapabilityRow(if (s.isChinese) "温度 / Top P" else "Temperature / Top P", capabilities.temperature) {
+                            updateCapabilities(capabilities.copy(temperature = it))
+                        }
+                    }
+                    StepperRow(
+                        title = s.temperature,
+                        value = String.format(Locale.US, "%.1f", draft.temperature),
+                        onDecrease = {
+                            draft = draft.copy(temperature = (draft.temperature - 0.1f).coerceAtLeast(0f))
+                        },
+                        onIncrease = {
+                            draft = draft.copy(temperature = (draft.temperature + 0.1f).coerceAtMost(2f))
+                        },
+                    )
+                    StepperRow(
+                        title = s.maxTokens,
+                        value = Fmt.tokens(draft.maxTokens),
+                        onDecrease = {
+                            draft = draft.copy(maxTokens = (draft.maxTokens - 256).coerceAtLeast(128))
+                        },
+                        onIncrease = {
+                            draft = draft.copy(maxTokens = (draft.maxTokens + 256).coerceAtMost(32_768))
+                        },
+                    )
+                    StepperRow(
+                        title = s.contextWindow,
+                        value = Fmt.tokens(draft.contextWindow),
+                        onDecrease = {
+                            draft = draft.copy(contextWindow = (draft.contextWindow - 16_384).coerceAtLeast(8_192))
+                        },
+                        onIncrease = {
+                            draft = draft.copy(contextWindow = (draft.contextWindow + 16_384).coerceAtMost(2_000_000))
+                        },
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = s.reasoningEffort,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    SegmentedRow(
+                        options = listOf("默认", "低", "中", "高"),
+                        selectedIndex = when (draft.reasoningEffort) {
+                            ReasoningEffort.DEFAULT -> 0
+                            ReasoningEffort.LOW -> 1
+                            ReasoningEffort.MEDIUM -> 2
+                            ReasoningEffort.HIGH -> 3
+                        },
+                        onSelect = { index ->
+                            draft = draft.copy(
+                                reasoningEffort = when (index) {
+                                    1 -> ReasoningEffort.LOW
+                                    2 -> ReasoningEffort.MEDIUM
+                                    3 -> ReasoningEffort.HIGH
+                                    else -> ReasoningEffort.DEFAULT
+                                }
+                            )
+                        },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    SwitchRow(
+                        title = s.streamEnabled,
+                        checked = draft.stream,
+                        onCheckedChange = { draft = draft.copy(stream = it) },
+                    )
+                    SwitchRow(
+                        title = s.requestUsage,
+                        subtitle = "让服务端在流式响应末尾带上 usage",
+                        checked = draft.requestUsageInStream,
+                        onCheckedChange = { draft = draft.copy(requestUsageInStream = it) },
+                    )
+                }
             }
 
             SectionHeader("提示词")
@@ -864,4 +889,15 @@ fun ProviderEditScreen(
             onDismiss = { showDelete = false },
         )
     }
+}
+
+@Composable
+private fun CapabilityRow(title: String, value: Boolean?, onChange: (Boolean?) -> Unit) {
+    val chinese = LocalStrings.current.isChinese
+    Text(title, style = MaterialTheme.typography.labelMedium)
+    SegmentedRow(
+        options = if (chinese) listOf("自动", "支持", "禁用") else listOf("Auto", "On", "Off"),
+        selectedIndex = when (value) { true -> 1; false -> 2; null -> 0 },
+        onSelect = { onChange(when (it) { 1 -> true; 2 -> false; else -> null }) },
+    )
 }

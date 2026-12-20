@@ -29,7 +29,7 @@ class ChatScrollAndCardTest {
     fun `编程对话进页面先落到底，不等 atBottom`() {
         val body = code("ui/screens/chat/ChatScreen.kt")
         // 首帧 layoutInfo 还没量出来，scrollToItem 会被夹到 0 —— 必须是 request
-        assertThat(body).contains("listState.requestScrollToItem(tail)")
+        assertThat(body).contains("listState.requestScrollToItem(turns.size + 1)")
         // 旧实现的关键句：atBottom 不成立就 return。进页面时它几乎总是 false
         assertThat(body).doesNotContain("if (!atBottom) return@LaunchedEffect\n        if (turns.isNotEmpty())")
     }
@@ -45,16 +45,21 @@ class ChatScrollAndCardTest {
             "ui/m3e/screens/M3eChatScreen.kt",
         )) {
             val body = code(path)
-            assertThat(body).contains("messages.lastOrNull()?.role == Role.USER")
+            if (path.contains("Roleplay")) {
+                assertThat(body).contains("messages.lastOrNull()?.role == Role.USER")
+            } else {
+                assertThat(body).contains("seenUserId != lastUserId")
+                assertThat(body).contains("newUserMessage || (settings.autoScroll && tailVisible)")
+            }
         }
     }
 
     @Test
     fun `每个聊天页都会请求落位`() {
         val targets = mapOf(
-            "ui/screens/chat/ChatScreen.kt" to "requestScrollToItem(tail)",
+            "ui/screens/chat/ChatScreen.kt" to "requestScrollToItem(turns.size + 1)",
             "ui/screens/chat/RoleplayChatScreen.kt" to "requestScrollToItem(messages.size)",
-            "ui/phone/PhoneChatScreen.kt" to "requestScrollToItem(turns.lastIndex)",
+            "ui/phone/PhoneChatScreen.kt" to "requestScrollToItem(turns.size)",
             "ui/phone/PhoneRoleplayChat.kt" to "requestScrollToItem(target)",
             "ui/m3e/screens/M3eChatScreen.kt" to "requestScrollToItem(turns.size + 1)",
         )
@@ -67,7 +72,7 @@ class ChatScrollAndCardTest {
     fun `切换会话时重新落位`() {
         // landed 是一次性的；不随会话重置的话，切到下一条会话会沿用「已经落过底」
         assertThat(code("ui/screens/chat/ChatScreen.kt"))
-            .contains("LaunchedEffect(conversation?.id) { landedAtTail = false }")
+            .contains("remember(conversation?.id) { mutableStateOf(false) }")
         assertThat(code("ui/phone/PhoneRoleplayChat.kt"))
             .contains("LaunchedEffect(current.id) { landed = false }")
     }

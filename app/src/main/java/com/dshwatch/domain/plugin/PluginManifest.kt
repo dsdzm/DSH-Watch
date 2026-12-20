@@ -31,7 +31,7 @@ import kotlinx.serialization.Serializable
  * 从「自动执行变成每次确认」，但没有任何字段能让它反向：
  *
  * · 没有 `autoApprove` / `allow` / `approval` 段；
- * · [ToolsPart.confirm] 只能加严，`ALWAYS_CONFIRM` 里的工具（`cloud_build`、
+ * · [ToolsPart.confirm] 只能加严，需首次授权的云端工具（`cloud_build`、
  *   `cloud_job`）和 `run_script:shell` 永远不会因为一份 JSON 变成免确认。
  *
  * 这不是保守，是**威胁模型决定的**：插件是用户从网上下载、自己都不会逐字读完的

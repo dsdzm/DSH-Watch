@@ -83,7 +83,6 @@ import com.dshwatch.domain.Choices
 import com.dshwatch.domain.LiveDelta
 import com.dshwatch.domain.Panels
 import com.dshwatch.domain.TokenEstimator
-import com.dshwatch.domain.ApprovalDecision
 import com.dshwatch.domain.model.AgentMode
 import com.dshwatch.domain.roleplay.Scenes
 import com.dshwatch.domain.model.AppSettings
@@ -111,8 +110,6 @@ import com.dshwatch.ui.components.PrimaryButton
 import com.dshwatch.ui.components.ShareResult
 import com.dshwatch.ui.components.shareFile
 import com.dshwatch.ui.components.TokenBadge
-import com.dshwatch.ui.components.RemoteApprovalDialog
-import com.dshwatch.ui.components.ToolApprovalDialog
 import com.dshwatch.ui.components.ToolCallCard
 import com.dshwatch.ui.components.GlassDialog
 import com.dshwatch.ui.components.GlassDialogButton
@@ -209,7 +206,6 @@ fun ChatScreen(
     val ctxSnapshot by engine.context.collectAsStateWithLifecycle()
     val ctxInsight = ctxSnapshot?.takeIf { it.conversationId == conversation?.id }?.insight
 
-    val approval by engine.approval.collectAsStateWithLifecycle()
     val pendingQuestion by engine.question.collectAsStateWithLifecycle()
 
     // 实时速率（tok/s）。对应生态里 dsh-TUI 的那个「TPS」——
@@ -217,7 +213,6 @@ fun ChatScreen(
     val tps = rememberTokensPerSecond(engine, streaming)
 
     // 电脑上的审批：远端协议只回答「这一次」，所以不放进 engine 的那套状态机
-    val remoteApprovals by container.dshLink.approvals.collectAsStateWithLifecycle()
 
     // 把「只有界面能做」的动作接上：open_screen / open_file 这两个工具靠它落地。
     // 用 DisposableEffect 而不是 LaunchedEffect —— 离开聊天页时必须摘掉，
@@ -281,43 +276,22 @@ fun ChatScreen(
         }
     }
 
-    val atBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount == 0 || last >= info.totalItemsCount - 2
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
+    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    LaunchedEffect(conversation?.id, turns.size, live.text.length, live.reasoning.length, streaming, lastUserId) {
+        if (turns.isEmpty()) return@LaunchedEffect
+        val newUserMessage = seenUserId != lastUserId
+        seenUserId = lastUserId
+        val tailVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == listState.layoutInfo.totalItemsCount - 1 }
+        if (!landedAtTail || newUserMessage || (settings.autoScroll && tailVisible)) {
+            listState.requestScrollToItem(turns.size + 1)
+            landedAtTail = true
         }
     }
 
-    /*
-     * 进页面 / 切会话先落到底，之后再按 atBottom 跟随。
-     *
-     * 列表的初始位置永远是第 0 项（__info__ 头项），所以以前从历史里点开一条
-     * 聊了半天的会话，看到的是**最早的那几句**，得自己一路翻下来。atBottom
-     * 此刻又恰好是 false（列表停在顶部），跟随逻辑根本不会触发。
-     *
-     * 用 requestScrollToItem 而不是 scrollToItem：进页面的第一帧 `layoutInfo`
-     * 还没量出来（totalItemsCount = 0），scrollToItem 会被夹到 0，等于没滚。
-     * request 是挂起的，等下一次测量时按目标索引落位。
-     */
-    var landedAtTail by remember { mutableStateOf(false) }
-    LaunchedEffect(conversation?.id) { landedAtTail = false }
-    // 流式刷新节流后仍会频繁触发，这里用 scrollToItem（无动画）避免低端机掉帧
-    LaunchedEffect(turns.size, live.text.length, streaming) {
-        if (turns.isEmpty()) return@LaunchedEffect
-        // +1 是那个 __info__ 头项：列表里第 0 项已经不是第一条消息了
-        val tail = turns.size + 1
-        // 最后一条是自己刚发的：一定要跟着走，哪怕此刻判定「不在底部」
-        // （输入框刚弹起时视口被压缩，atBottom 十有八九是 false）
-        val mine = messages.lastOrNull()?.role == Role.USER
-        if (!landedAtTail) {
-            listState.requestScrollToItem(tail)
-            landedAtTail = true
-            return@LaunchedEffect
-        }
-        if (!mine && !settings.autoScroll) return@LaunchedEffect
-        if (!mine && !atBottom) return@LaunchedEffect
-        runCatching { listState.scrollToItem(tail) }
+    val atBottom by remember {
+        derivedStateOf { !listState.canScrollForward }
     }
     // 生成期间保持亮屏（可选）。手表抬手看进度时不用反复抬腕。
     LaunchedEffect(streaming, settings.keepScreenOn) {
@@ -779,24 +753,6 @@ fun ChatScreen(
                 pendingDelete = null
             },
             onDismiss = { pendingDelete = null },
-        )
-    }
-
-    approval?.let { pending ->
-        ToolApprovalDialog(
-            pending = pending,
-            onDecision = { decision: ApprovalDecision -> engine.resolveApproval(decision) },
-        )
-    }
-
-    remoteApprovals.firstOrNull()?.let { pending ->
-        RemoteApprovalDialog(
-            pending = pending,
-            onDecision = { allow ->
-                scope.launch {
-                    runCatching { container.dshLink.respondApproval(pending.eventId, allow) }
-                }
-            },
         )
     }
 
@@ -2261,7 +2217,7 @@ private fun StopButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun ModelPickerDialog(
+internal fun ModelPickerDialog(
     models: List<String>,
     current: String,
     onPick: (String) -> Unit,

@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity() {
                                 container = container,
                                 settings = settings,
                             )
+                            ApprovalOverlay(container)
                         }
                     }
                 }
@@ -177,8 +179,26 @@ class MainActivity : ComponentActivity() {
                                 settings = settings,
                                 nav = rememberWatchNavigator(),
                             )
+                            if (settings.onboardingDone) ApprovalOverlay(container)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ApprovalOverlay(container: AppContainer) {
+        val local by container.engine.approval.collectAsStateWithLifecycle()
+        val remote by container.dshLink.approvals.collectAsStateWithLifecycle()
+        val scope = rememberCoroutineScope()
+        val pending = local
+        if (pending != null) {
+            com.dshwatch.ui.components.ToolApprovalDialog(pending, container.engine::resolveApproval)
+        } else {
+            remote.firstOrNull()?.let {
+                com.dshwatch.ui.components.RemoteApprovalDialog(it) { allow ->
+                    scope.launch { runCatching { container.dshLink.respondApproval(it.eventId, allow) } }
                 }
             }
         }

@@ -73,8 +73,6 @@ import com.dshwatch.ui.components.ArtifactCard
 import com.dshwatch.ui.components.AskUserDialog
 import com.dshwatch.ui.components.ChoiceButtons
 import com.dshwatch.ui.components.PanelCard
-import com.dshwatch.ui.components.RemoteApprovalDialog
-import com.dshwatch.ui.components.ToolApprovalDialog
 import com.dshwatch.ui.i18n.LocalStrings
 import com.dshwatch.ui.markdown.MarkdownText
 import com.dshwatch.ui.media.MediaStrip
@@ -126,9 +124,7 @@ fun PhoneChatScreen(
     val live by engine.live.collectAsStateWithLifecycle()
     val streaming by engine.streaming.collectAsStateWithLifecycle()
     val banner by engine.banner.collectAsStateWithLifecycle()
-    val approval by engine.approval.collectAsStateWithLifecycle()
     val pendingQuestion by engine.question.collectAsStateWithLifecycle()
-    val remoteApprovals by container.dshLink.approvals.collectAsStateWithLifecycle()
 
     val provider = settings.activeProvider
     val codingScene = Scenes.usesAgent(settings.useScene)
@@ -185,26 +181,18 @@ fun PhoneChatScreen(
         }
     }
 
-    /*
-     * 跟随最新消息。
-     *
-     * 用 `animateScrollToItem` 而不是 `scrollToItem`：手机上滚动是有惯性的，
-     * 一帧跳到尾部的观感像「画面闪了一下」。流式期间每个增量都会触发这里，
-     * 但 `turns.size` / 文本长度变化时才会重跑，节流交给 Compose 的跳过机制。
-     */
-    var landedAtTail by remember { mutableStateOf(false) }
-    LaunchedEffect(conversation?.id) { landedAtTail = false }
-    LaunchedEffect(turns.size, live?.text?.length, streaming) {
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
+    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    LaunchedEffect(conversation?.id, turns.size, live?.text?.length, live?.reasoning?.length, streaming, lastUserId) {
         if (turns.isEmpty()) return@LaunchedEffect
-        val mine = messages.lastOrNull()?.role == Role.USER
-        if (!landedAtTail) {
-            // 从历史点开一条老会话时，列表默认停在第一条 —— 先挂一个落位请求
-            listState.requestScrollToItem(turns.lastIndex)
+        val newUserMessage = seenUserId != lastUserId
+        seenUserId = lastUserId
+        val tailVisible = listState.layoutInfo.visibleItemsInfo.any { it.key == "__tail__" }
+        if (!landedAtTail || newUserMessage || (settings.autoScroll && tailVisible)) {
+            listState.requestScrollToItem(turns.size)
             landedAtTail = true
-            return@LaunchedEffect
         }
-        if (!mine && !settings.autoScroll) return@LaunchedEffect
-        runCatching { listState.animateScrollToItem(turns.lastIndex) }
     }
 
     /*
@@ -214,7 +202,7 @@ fun PhoneChatScreen(
      * 看到的每一条回复都更慢更长，需要有个地方能解释「为什么今天这么慢」。
      */
     val modelName = conversation?.model?.ifBlank { provider?.defaultModel.orEmpty() }.orEmpty()
-    val effortLabel = when (provider?.reasoningEffort ?: ReasoningEffort.DEFAULT) {
+    val effortLabel = when (provider?.effortFor(modelName) ?: ReasoningEffort.DEFAULT) {
         ReasoningEffort.LOW -> "低"
         ReasoningEffort.MEDIUM -> "中"
         ReasoningEffort.HIGH -> "高"
@@ -438,6 +426,7 @@ fun PhoneChatScreen(
                                 onScrollBy = { d -> listState.dispatchRawDelta(d) },
                             )
                         }
+                        item(key = "__tail__") { Spacer(Modifier.height(1.dp)) }
                     }
                 }
             }
@@ -586,22 +575,6 @@ fun PhoneChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text(s.cancel) }
-            },
-        )
-    }
-
-    approval?.let { pending ->
-        ToolApprovalDialog(
-            pending = pending,
-            onDecision = { decision -> engine.resolveApproval(decision) },
-        )
-    }
-
-    remoteApprovals.firstOrNull()?.let { pending ->
-        RemoteApprovalDialog(
-            pending = pending,
-            onDecision = { allow ->
-                scope.launch { runCatching { container.dshLink.respondApproval(pending.eventId, allow) } }
             },
         )
     }

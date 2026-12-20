@@ -464,6 +464,8 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
             toolChoice = r.toolChoice,
             withTitle = r.titleRequested,
             withReasoning = withReasoning,
+            sendSampling = r.provider.modelCapabilities[r.model]?.temperature != false,
+            sendReasoning = r.provider.modelCapabilities[r.model]?.reasoning != false,
         )
         val builder = Request.Builder().url(endpoint)
         builder.authHeader(r.apiKey, r.accountAuth)
@@ -504,6 +506,8 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
         toolChoice: String = "auto",
         withTitle: Boolean = false,
         withReasoning: Boolean = false,
+        sendSampling: Boolean = true,
+        sendReasoning: Boolean = true,
     ): String {
         val payload: JsonObject = buildJsonObject {
             put("model", model)
@@ -517,11 +521,13 @@ class OpenAiCompatBackend(private val json: Json) : ChatBackend {
                 // 出站前强制修复序列，保证 tool_calls 后面一定跟着配对的 tool 消息
                 TurnSanitizer.sanitize(history).forEach { turn -> addTurn(turn, withReasoning) }
             }
-            put("temperature", temperature.toDouble())
-            put("top_p", topP.toDouble())
+            if (sendSampling) {
+                put("temperature", temperature.toDouble())
+                put("top_p", topP.toDouble())
+            }
             put("max_tokens", maxTokens)
             put("stream", stream)
-            reasoningEffort.wire?.let { put("reasoning_effort", it) }
+            if (sendReasoning) reasoningEffort.wire?.let { put("reasoning_effort", it) }
             if (withUsage) {
                 putJsonObject("stream_options") { put("include_usage", true) }
             }

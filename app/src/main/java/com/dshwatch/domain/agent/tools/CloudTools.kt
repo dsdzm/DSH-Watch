@@ -45,7 +45,7 @@ import java.util.zip.CheckedInputStream
  * ## 代价必须说清楚
  *
  * 这条路会把**代码发到你的 GitHub 仓库**，再跑到 GitHub 的机器上。
- * 所以它默认关闭、每次都要确认，用的也必须是用户自己的仓库。
+ * 所以它默认关闭、首次使用时需要确认，用的也必须是用户自己的仓库。
  * 这不是"数据不出设备"的路子 —— 那句话是本 App 的默认立场，而不是全部立场：
  * 用户显式开启云端、并看到确认框里的目标仓库时，选择权在他手上。
  */
@@ -85,7 +85,7 @@ object CloudTools {
     object CloudBuildTool : AgentTool {
         override val name = "cloud_build"
         override val description =
-            "GitHub Actions 编译。选 preset 或自定义 workflow+inputs。Android 默认上传工作区 Gradle 工程，通用命令上传工作文件，产物写 dsh-out/。需确认，默认自动等待，勿轮询。"
+            "GitHub Actions 编译。选 preset 或自定义 workflow+inputs。Android 默认上传工作区 Gradle 工程，通用命令上传工作文件，产物写 dsh-out/。首次需确认，默认自动等待，勿轮询。"
         override val safety = ToolSafety.NETWORK
         override val parameters = Schema.obj(
             properties = mapOf(

@@ -36,7 +36,7 @@ object AgentGuide {
 本地 run_script 可一次处理多文件并验证。js 用 const fs=require('fs')，readFileSync、writeFileSync、readdirSync 和 require('assert').strictEqual；已有测试直接传 file。shell 用 sh 语法、set -e 和管道，先 command -v 确认外部命令。完整 Node/npm 用获批的云端环境。报告实际执行结果和未验证项。
 
 【云端】
-云端用 cloud_build，优先按目标选 preset。Android 默认上传当前工作区的 Gradle 工程，仅明确要求仓库构建时传 source=repository。通用模板上传选定工作文件。需用户授权。客户端自动等候，未结束就告知运行编号并结束本轮，禁止循环查询或重复提交。用户要求继续等时用 cloud_job(action=wait)。
+云端用 cloud_build，优先按目标选 preset。Android 默认上传当前工作区的 Gradle 工程，仅明确要求仓库构建时传 source=repository。通用模板上传选定工作文件。首次需要用户授权。客户端自动等候，未结束就告知运行编号并结束本轮，禁止循环查询或重复提交。用户要求继续等时用 cloud_job(action=wait)。
 
 【MCP】
 `mcp_` 开头的工具来自用户接的外部服务，参数会发到那台服务器。只在确实能完成任务时调用，参数只放必要字段；失败先读错误，不要原样重试。

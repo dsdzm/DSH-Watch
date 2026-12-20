@@ -67,6 +67,19 @@ class OpenAiResponsesBackendTest {
     // ---------------- 请求体 ----------------
 
     @Test
+    fun `explicit capabilities override automatic reasoning and sampling defaults`() {
+        val request = request().copy(model = "gpt-5")
+        val body = bodyOf(request.copy(provider = request.provider.copy(
+            modelCapabilities = mapOf("gpt-5" to com.dshwatch.domain.model.ModelCapabilities(
+                reasoning = false, temperature = true,
+            )),
+        )))
+        assertThat(body.containsKey("reasoning")).isFalse()
+        assertThat(body.containsKey("temperature")).isTrue()
+        assertThat(body.containsKey("top_p")).isTrue()
+    }
+
+    @Test
     fun `system prompt goes to instructions and never into input`() {
         val body = bodyOf(request())
         assertThat(body["instructions"]?.jsonPrimitive?.content).isEqualTo("你是助手")

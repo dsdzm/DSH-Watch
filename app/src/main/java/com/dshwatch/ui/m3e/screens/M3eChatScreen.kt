@@ -52,7 +52,6 @@ import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.MaterialTheme as W3
 import com.dshwatch.core.AppContainer
 import com.dshwatch.data.store.ConversationStore
-import com.dshwatch.domain.ApprovalDecision
 import com.dshwatch.domain.Choices
 import com.dshwatch.domain.LiveDelta
 import com.dshwatch.domain.Panels
@@ -69,9 +68,7 @@ import com.dshwatch.ui.components.ContextUsageDialog
 import com.dshwatch.ui.components.GlassDialog
 import com.dshwatch.ui.components.GlassDialogButton
 import com.dshwatch.ui.components.PanelCard
-import com.dshwatch.ui.components.RemoteApprovalDialog
 import com.dshwatch.ui.components.TokenBadge
-import com.dshwatch.ui.components.ToolApprovalDialog
 import com.dshwatch.ui.components.shareFile
 import com.dshwatch.ui.components.ShareResult
 import com.dshwatch.ui.i18n.LocalStrings
@@ -148,9 +145,7 @@ fun M3eChatScreen(
     val streaming by engine.streaming.collectAsStateWithLifecycle()
     val banner by engine.banner.collectAsStateWithLifecycle()
     val ctxSnapshot by engine.context.collectAsStateWithLifecycle()
-    val approval by engine.approval.collectAsStateWithLifecycle()
     val pendingQuestion by engine.question.collectAsStateWithLifecycle()
-    val remoteApprovals by container.dshLink.approvals.collectAsStateWithLifecycle()
     val tps = rememberTokensPerSecond(engine, streaming)
 
     val provider = settings.activeProvider
@@ -191,30 +186,18 @@ fun M3eChatScreen(
         activityView.keepScreenOn = streaming && settings.keepScreenOn
     }
 
-    /*
-     * 跟随最新一条消息。
-     *
-     * `TransformingLazyColumnState.scrollToItem` 会把目标项放到**锚点**
-     * （屏幕圆心），不是列表底部。所以这里滚的是最后那个 56dp 的占位项 ——
-     * 它落到圆心时，最新一条消息正好在圆心上方那半屏里，既滚到了底，
-     * 又不会被浮在底部的 FAB 压住。
-     *
-     * 只在 `autoScroll` 打开时跟随：用户正在往回翻历史的时候自动跳回底部，
-     * 是比"没跟上"更让人恼火的事。
-     */
-    var landedAtTail by remember { mutableStateOf(false) }
-    LaunchedEffect(conversation?.id) { landedAtTail = false }
-    LaunchedEffect(turns.size, live?.text?.length, streaming) {
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
+    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    LaunchedEffect(conversation?.id, turns.size, live?.text?.length, live?.reasoning?.length, streaming, lastUserId) {
         if (turns.isEmpty()) return@LaunchedEffect
-        val mine = messages.lastOrNull()?.role == Role.USER
-        if (!landedAtTail) {
-            // 首帧还没量出来，scrollToItem 会被夹到 0 —— 用 request 挂到下一次测量
+        val newUserMessage = seenUserId != lastUserId
+        seenUserId = lastUserId
+        val tailVisible = listState.layoutInfo.visibleItems.any { it.index == listState.layoutInfo.totalItemsCount - 1 }
+        if (!landedAtTail || newUserMessage || (settings.autoScroll && tailVisible)) {
             listState.requestScrollToItem(turns.size + 1)
             landedAtTail = true
-            return@LaunchedEffect
         }
-        if (!mine && !settings.autoScroll) return@LaunchedEffect
-        runCatching { listState.scrollToItem(turns.size + 1) }
     }
 
     val hasArtifact = remember(messages) {
@@ -450,22 +433,6 @@ fun M3eChatScreen(
                 pendingDelete = null
             },
             onDismiss = { pendingDelete = null },
-        )
-    }
-
-    approval?.let { pending ->
-        ToolApprovalDialog(
-            pending = pending,
-            onDecision = { decision: ApprovalDecision -> engine.resolveApproval(decision) },
-        )
-    }
-
-    remoteApprovals.firstOrNull()?.let { pending ->
-        RemoteApprovalDialog(
-            pending = pending,
-            onDecision = { allow ->
-                scope.launch { runCatching { container.dshLink.respondApproval(pending.eventId, allow) } }
-            },
         )
     }
 

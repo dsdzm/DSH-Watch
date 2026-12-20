@@ -1212,15 +1212,17 @@ class ChatEngine(
      * 没有这层的话，协程异常会被 SupervisorJob 吞掉，用户看到的就是「点了发送没反应」。
      */
     private suspend fun guardedRun(block: suspend () -> Unit) {
+        setStreaming(true)
         try {
             block()
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             Logx.e(TAG, "发送流程异常", t)
-            setStreaming(false)
             _live.value = LiveDelta()
             _banner.value = Banner("发送失败：${t.javaClass.simpleName}\n${t.message.orEmpty().take(200)}")
+        } finally {
+            setStreaming(false)
         }
     }
 
@@ -1755,33 +1757,16 @@ class ChatEngine(
                     "不要写你挑句子、数条数、判断发不发的思考过程，也不要写\"发了\"\"就这些\"。）",
             )
         }
-        // 供应商不支持图片输入时，图仍留在会话里可回看，但不进请求
-        if (!provider.visionInput) {
-            turns = turns.map { if (it.images.isEmpty()) it else it.copy(images = emptyList()) }
-        }
-        /*
-         * 内置通道再按模型收一道。
-         *
-         * 供应商级的 visionInput 只能表达「这家有没有视觉能力」，而智谱一家里
-         * glm-4.7-flash（纯文本）和 glm-4.6v-flash（视觉）混着放 —— 用户选了前者
-         * 又附了图，请求会直接 400。这里按模型名单再筛一次，并且明确告诉用户
-         * 图没发出去，而不是让他对着「怎么答非所问」猜。
-         */
-        val builtinSpec = com.dshwatch.domain.model.BuiltinProviders.of(provider.id)
-        /*
-         * 「这一轮能不能收图」要算一次、反复用：历史消息在这里筛一次，
-         * 而工具在循环中途塞进来的图（attach_file / device_screenshot）
-         * 是在这之后才出现的 —— 再按 `visionInput` 单独判一次会漏掉
-         * 内置通道的模型级判定（智谱那类一家混放视觉与纯文本的情况），
-         * 结果就是纯文本模型收到图、整单 400。
-         */
-        val canTakeImages = provider.visionInput &&
-            (builtinSpec == null || model in builtinSpec.visionModels)
-        if (builtinSpec != null && model !in builtinSpec.visionModels) {
-            val hadImages = turns.any { it.images.isNotEmpty() }
-            turns = turns.map { if (it.images.isEmpty()) it else it.copy(images = emptyList()) }
-            if (hadImages) {
+        val canTakeImages = provider.acceptsImages(model)
+        if (!canTakeImages) {
+            if (turns.lastOrNull()?.images?.isNotEmpty() == true) {
                 _banner.value = Banner("当前模型（$model）读不了图，图片没有发出去；切到视觉模型再试")
+            }
+            turns = turns.map { turn ->
+                if (turn.images.isEmpty()) turn else turn.copy(
+                    images = emptyList(),
+                    content = turn.content.ifBlank { "（图片未发送：当前模型不支持图片输入）" },
+                )
             }
         }
         // 用户在这次任务里拒绝过的工具：后续同一工具不再弹窗，直接静默拒绝
@@ -1789,8 +1774,6 @@ class ChatEngine(
         val deferredCloud = mutableSetOf<String>()
         // 已经把「被拒绝」回灌给模型一次；如果再被拒一次就收手，避免无限循环
         var denialFedBack = false
-
-        if (settings.foregroundService) setStreaming(true)
 
         // 这一轮里有几条用户消息：等于 1 才是「第一轮」，服务端标题只在第一轮要
         val conversationUserTurns = workingList.count { it.role == Role.USER }
@@ -2061,7 +2044,7 @@ class ChatEngine(
                 topP = provider.topP,
                 maxTokens = provider.maxTokens,
                 stream = provider.stream,
-                reasoningEffort = provider.reasoningEffort,
+                reasoningEffort = provider.effortFor(model),
                 usageInStream = provider.requestUsageInStream,
                 remoteSessionId = conv.remoteSessionId,
                 // OpenCode Go 按会话路由：同一会话的所有请求（含重试）必须是同一个值
@@ -2282,7 +2265,6 @@ class ChatEngine(
                 task = task,
                 recovering = resume != null && resume.state != TaskState.QUEUED,
                 messageId = placeholder.id,
-                settings = settings,
                 registry = registry,
                 deniedTools = deniedTools,
                 deferredCloud = deferredCloud,
@@ -2629,7 +2611,6 @@ class ChatEngine(
         task: TaskRun?,
         recovering: Boolean,
         messageId: String,
-        settings: AppSettings,
         registry: ToolRegistry,
         deniedTools: MutableSet<String>,
         deferredCloud: MutableSet<String>,
@@ -2717,7 +2698,7 @@ class ChatEngine(
             }
 
             task?.checkBudget(beforeTool = true)
-            if (recovering || needsApproval(settings, tool, args, mustConfirm)) {
+            if (recovering || needsApproval(settingsRepo.current(), tool, args, mustConfirm)) {
                 task?.status(TaskState.APPROVAL, "等待授权 · ${tool.name}")
                 updateToolCall(
                     messageId,
@@ -3122,8 +3103,8 @@ class ChatEngine(
          */
         val filesBlock = if (role == Role.USER) {
             attachments.filter { it.ok && it.kind != com.dshwatch.domain.model.AttachmentKinds.IMAGE }
-                .mapNotNull { att ->
-                    val body = attachTexts[att.id]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                .map { att ->
+                    val body = attachTexts[att.id]?.takeIf { it.isNotBlank() } ?: "（未能读取文件正文）"
                     "【文件：${att.name}】\n$body\n【文件结束：${att.name}】"
                 }
                 .joinToString("\n\n")
@@ -3136,9 +3117,6 @@ class ChatEngine(
             else -> "$content\n\n$filesBlock"
         }
 
-        if (mergedContent.isBlank() && media.none { it.kind == MediaKind.IMAGE && it.isReady }) {
-            return emptyList()
-        }
         /*
          * 只带用户消息的图。
          *
@@ -3155,6 +3133,7 @@ class ChatEngine(
         } else {
             emptyList()
         }
+        if (mergedContent.isBlank() && images.isEmpty()) return emptyList()
         return listOf(
             ChatTurn(
                 role = role.wire,
@@ -3197,13 +3176,6 @@ class ChatEngine(
          */
         private val FISH_TOOL_WHITELIST = setOf("schedule_proactive", "fish_skin")
 
-        /**
-         * 每次都必须确认的工具（已迁到 [ApprovalPolicy.ALWAYS_CONFIRM]）。
-         *
-         * shell 也仍然每次确认，但多了「本会话允许」；js 不再强制拦。
-         * 具体规则见 [ApprovalPolicy]，那里可以单测。
-         */
-        val ALWAYS_CONFIRM_TOOLS = ApprovalPolicy.ALWAYS_CONFIRM
         private const val TAG = "ChatEngine"
 
         /**

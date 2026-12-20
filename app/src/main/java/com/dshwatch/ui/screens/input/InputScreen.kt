@@ -42,6 +42,11 @@ import com.dshwatch.data.attachment.AttachmentStore
 import com.dshwatch.domain.DeepSeekPricing
 import com.dshwatch.domain.model.Attachment
 import com.dshwatch.domain.model.AttachmentKinds
+import com.dshwatch.domain.model.ReasoningEffort
+import com.dshwatch.ui.components.GlassDialog
+import com.dshwatch.ui.components.GlassDialogButton
+import com.dshwatch.ui.components.GlassDialogRow
+import com.dshwatch.ui.screens.chat.ModelPickerDialog
 import com.dshwatch.ui.components.Chip
 import com.dshwatch.ui.components.DeepSeekPriceBar
 import com.dshwatch.ui.components.PrimaryButton
@@ -145,7 +150,59 @@ fun InputScreen(
 
     // 只有 DeepSeek 才有峰谷计价，别的供应商显示这行只会是噪音
     val provider = settings.activeProvider
-    val model = conversation?.model?.ifBlank { provider?.defaultModel.orEmpty() }.orEmpty()
+    val model = conversation?.model.orEmpty().ifBlank { provider?.defaultModel.orEmpty() }
+    var modelPicker by remember { mutableStateOf(false) }
+    var effortPicker by remember { mutableStateOf(false) }
+    var changingModel by remember { mutableStateOf(false) }
+    val effort = provider?.effortFor(model) ?: ReasoningEffort.DEFAULT
+    val modelChoices = (listOf(provider?.defaultModel.orEmpty()) + provider?.models.orEmpty())
+        .filter { it.isNotBlank() }.distinct()
+    fun effortLabel(value: ReasoningEffort) = if (s.isChinese) value.label else when (value) {
+        ReasoningEffort.DEFAULT -> "Default"
+        ReasoningEffort.LOW -> "Low"
+        ReasoningEffort.MEDIUM -> "Medium"
+        ReasoningEffort.HIGH -> "High"
+    }
+    fun closeKeyboard() {
+        keyboard?.hide()
+        focusManager.clearFocus()
+    }
+
+    if (modelPicker) ModelPickerDialog(
+        models = modelChoices,
+        current = model,
+        onPick = { selected ->
+            modelPicker = false
+            changingModel = true
+            scope.launch {
+                try { container.engine.overrideModel(selected) } finally { changingModel = false }
+            }
+        },
+        onDismiss = { modelPicker = false },
+    )
+    if (effortPicker && provider != null) GlassDialog(
+        onDismissRequest = { effortPicker = false },
+        title = s.reasoningEffort,
+        maxContentHeight = 220,
+        content = {
+            ReasoningEffort.entries.forEach { choice ->
+                GlassDialogRow(title = effortLabel(choice), selected = effort == choice, onClick = {
+                    effortPicker = false
+                    changingModel = true
+                    scope.launch {
+                        try {
+                            container.settingsRepo.update { state ->
+                                state.copy(providers = state.providers.map {
+                                    if (it.id == provider.id) it.copy(reasoningEffort = choice) else it
+                                })
+                            }
+                        } finally { changingModel = false }
+                    }
+                })
+            }
+        },
+        buttons = { GlassDialogButton(s.cancel, onClick = { effortPicker = false }) },
+    )
     val showPriceBar = provider != null &&
         DeepSeekPricing.isDeepSeek(provider.normalizedBaseUrl(), model, provider.name)
 
@@ -167,6 +224,7 @@ fun InputScreen(
      * 关闭输入页等于把用户刚打的字吃掉。
      */
     fun submit() {
+        if (attachBusy || changingModel) return
         val value = text.trim()
         val atts = attachments.filter { it.ok }
         // 只带附件不写字是合法用法：上传一份文件直接问「这份合同有什么风险」
@@ -211,12 +269,32 @@ fun InputScreen(
                     PrimaryButton(
                         text = s.send,
                         modifier = Modifier.weight(1f),
-                        enabled = text.isNotBlank() || attachments.isNotEmpty(),
+                        enabled = !attachBusy && !changingModel && (text.isNotBlank() || attachments.any { it.ok }),
                         onClick = { submit() },
                     )
                 }
             },
         ) {
+            if (provider?.requiresModel == true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        Chip(text = model.ifBlank { s.switchModel }, onClick = {
+                            closeKeyboard()
+                            modelPicker = true
+                        })
+                    }
+                    if (provider.modelCapabilities[model]?.reasoning != false) {
+                        Chip(text = "${s.reasoningEffort} · ${effortLabel(effort)}", onClick = {
+                            closeKeyboard()
+                            effortPicker = true
+                        })
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             // 发出去之前是最后能改主意的时刻，所以提示放在输入框正上方
             if (showPriceBar) {
                 DeepSeekPriceBar()

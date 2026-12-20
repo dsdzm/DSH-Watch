@@ -256,6 +256,27 @@ class ChatEngineTest {
     // ================= 基础收发 =================
 
     @Test
+    fun `image or document can be sent without typing a prompt`() = runTest {
+        val backend = ScriptedBackend(List(2) { listOf(ChatEvent.Text("收到"), ChatEvent.Completed) })
+        val (engine, _) = buildEngine(this, settingsWithProvider(), backend)
+        val image = tmp.newFile("photo.png")
+        val document = tmp.newFile("notes.txt").apply { writeText("文件正文") }
+        val photo = com.dshwatch.domain.model.Attachment(
+            id = "image", name = image.name, kind = com.dshwatch.domain.model.AttachmentKinds.IMAGE,
+            path = image.absolutePath,
+        )
+        val notes = com.dshwatch.domain.model.Attachment(
+            id = "file", name = document.name, textPath = document.absolutePath,
+        )
+        assertThat(engine.send("", listOf(photo))).isTrue()
+        advanceUntilIdle()
+        assertThat(backend.requests[0].history.last().images).containsExactly(image.absolutePath)
+        assertThat(engine.send("", listOf(notes))).isTrue()
+        advanceUntilIdle()
+        assertThat(backend.requests[1].history.last().content).contains("文件正文")
+    }
+
+    @Test
     fun `first message on a fresh engine is not self-cancelled`() = runTest {
         val backend = ScriptedBackend(
             listOf(

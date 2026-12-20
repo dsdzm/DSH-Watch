@@ -62,6 +62,13 @@ enum class ReasoningEffort(val wire: String?, val label: String) {
 }
 
 @Serializable
+data class ModelCapabilities(
+    val images: Boolean? = null,
+    val reasoning: Boolean? = null,
+    val temperature: Boolean? = null,
+)
+
+@Serializable
 data class Provider(
     val id: String,
     val name: String,
@@ -163,7 +170,15 @@ data class Provider(
     val uaMode: UserAgentMode = UserAgentMode.DEFAULT,
     /** [UserAgentMode.CUSTOM] 时原样发出去的字符串 */
     val userAgent: String = "",
+    val modelCapabilities: Map<String, ModelCapabilities> = emptyMap(),
 ) {
+    fun acceptsImages(model: String): Boolean = modelCapabilities[model]?.images ?: (
+        visionInput && (BuiltinProviders.of(id)?.let { model in it.visionModels } ?: true)
+    )
+
+    fun effortFor(model: String): ReasoningEffort =
+        if (modelCapabilities[model]?.reasoning == false) ReasoningEffort.DEFAULT else reasoningEffort
+
     val isDshServer: Boolean get() = type == ProviderType.DSH_SERVER
 
     /**

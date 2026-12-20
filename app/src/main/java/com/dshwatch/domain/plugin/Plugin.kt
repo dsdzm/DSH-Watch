@@ -157,7 +157,7 @@ data class TurnOverlay(
  * ## 方向只有一个
  *
  * [confirmTools] **只加严**：把工具推进「每次都要确认」的集合，
- * 永远不会把 `ALWAYS_CONFIRM` 里的工具拉出来。没有对应的「放宽」方法，
+ * 不能替需显式授权的工具授予权限。没有对应的「放宽」方法，
  * 也不该有 —— 见 [PluginManifest] 里「只能收紧」那段。
  */
 interface GuardPlugin : Plugin {
