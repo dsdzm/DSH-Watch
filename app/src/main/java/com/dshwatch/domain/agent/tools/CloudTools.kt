@@ -27,7 +27,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 
 /**
  * 云端编译：把手表做不了的事情交给 GitHub Actions。
@@ -83,7 +85,7 @@ object CloudTools {
     object CloudBuildTool : AgentTool {
         override val name = "cloud_build"
         override val description =
-            "GitHub Actions 编译。选 preset 或自定义 workflow+inputs。Android 用仓库源码，通用命令上传工作文件，产物写 dsh-out/。需确认，默认自动等待，勿轮询。"
+            "GitHub Actions 编译。选 preset 或自定义 workflow+inputs。Android 默认上传工作区 Gradle 工程，通用命令上传工作文件，产物写 dsh-out/。需确认，默认自动等待，勿轮询。"
         override val safety = ToolSafety.NETWORK
         override val parameters = Schema.obj(
             properties = mapOf(
@@ -100,6 +102,7 @@ object CloudTools {
                 "inputs" to Schema.strMap(
                     "dsh-run.yml 用 command，完整 Node 可加 node_version='22'，如 npm ci && npm test。dsh-build.yml 用 variant=debug|release、extra_tasks。"
                 ),
+                "source" to Schema.str("Android 默认 workspace 上传工作区，repository 构建仓库；inputs.source_repo 指定公开仓库", enum = listOf("workspace", "repository")),
                 "files" to Schema.arr(
                     "上传的相对路径，默认打包工作目录"
                 ),
@@ -153,13 +156,27 @@ object CloudTools {
             val inputs = plan.inputs.toMutableMap()
             val command = inputs["command"].orEmpty()
 
-            // 先问清楚这个 workflow 到底接受哪些参数。
-            //
-            // 不同模板的参数完全不同：dsh-run.yml 要 command，dsh-build.yml 只认
-            // variant / with_python。不看声明就一律塞 command，会得到
-            // 422 `Unexpected inputs provided: ["command"]` —— 而这句话不会告诉你
-            // "这个模板压根不接命令"，看起来像"分支名不对"（真机上就是这么撞的）。
             val accepted = runCatching { api.workflowInputs(repo, workflow, ref) }.getOrNull()
+            if (workflow == "dsh-build.yml") {
+                val source = args.strOf("source") ?: if (inputs["source_repo"].isNullOrBlank()) "workspace" else "repository"
+                if (source !in setOf("workspace", "repository") || "workspace_zip" in inputs) {
+                    return ToolResult.fail("请指定 source=workspace 或 repository，工作区由客户端打包。")
+                }
+                if (accepted == null || "workspace_zip" !in accepted) {
+                    return ToolResult.fail("无法确认 Android 模板支持工作区，请在设置 → 执行与编译 → 安装 workflow 模板更新 dsh-build.yml 后再试。未触发构建。")
+                }
+                if (source == "workspace") {
+                    if (!inputs["source_repo"].isNullOrBlank()) return ToolResult.fail("工作区构建不能同时指定 source_repo")
+                    val root = File(ctx.workspace.rootDir(), ctx.sessionDir)
+                    val payload = withContext(Dispatchers.IO) { CloudPayload.pack(root, args.stringListOf("files"), android = true) }
+                    inputs["workspace_zip"] = when (payload) {
+                        is CloudPayload.Outcome.Ok -> payload.packed.base64
+                        is CloudPayload.Outcome.Failed -> return ToolResult.fail(payload.message)
+                        is CloudPayload.Outcome.TooLarge -> return ToolResult.fail("Android 工作区过大（${payload.needChars} 字符），请用 files 选择必要源码或明确指定仓库。未提交。")
+                        CloudPayload.Outcome.Nothing -> return ToolResult.fail("工作区没有 Android 工程。构建仓库请明确指定 source=repository。")
+                    }
+                } else if (args.stringListOf("files").isNotEmpty()) return ToolResult.fail("仓库构建不接收工作区 files")
+            }
             if (inputs.containsKey("node_version") && accepted != null && "node_version" !in accepted) {
                 return ToolResult.fail("该模板尚不支持指定 Node.js 版本，请更新 dsh-run.yml 模板，或省略 node_version 并在命令中先检查 node -v。")
             }
@@ -284,7 +301,8 @@ object CloudTools {
                         text.append("模板只上传 `dsh-out/` 目录（为空时会自动收集 build/dist 等常见目录）。\n")
                         text.append("如果命令本该产出文件：把它写到 `dsh-out/` 再跑一次；\n")
                         text.append("如果是要构建 Android APK：改用 `dsh-build.yml` —— ")
-                        text.append("`dsh-run.yml` 的环境里没有 JDK / Android SDK，gradle 跑不起来。\n")
+                        text.append("该模板固定 JDK 17，自动收集 APK。\n")
+                        return ToolResult.fail(text.toString())
                     }
                 }
 
@@ -313,7 +331,7 @@ object CloudTools {
         override fun summarize(args: JsonObject): String {
             val name = args.strOf("preset") ?: args.strOf("workflow") ?: "默认模板"
             val source = when {
-                name.startsWith("android_") || name == "dsh-build.yml" -> "构建仓库源码"
+                name.startsWith("android_") || name == "dsh-build.yml" -> if (args.strOf("source") == "repository" || !readInputs(args)["source_repo"].isNullOrBlank()) "构建仓库源码" else "上传工作区 Android 工程"
                 else -> "可能上传工作目录"
             }
             return "$name · $source · " + (args.strOf("ref") ?: "默认分支")
@@ -596,25 +614,28 @@ object CloudTools {
     internal fun unzip(zip: File, destDir: File): List<File> {
         val written = mutableListOf<File>()
         val canonicalRoot = destDir.canonicalFile
-        ZipInputStream(zip.inputStream().buffered()).use { zis ->
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                val target = File(destDir, entry.name)
-                val canonical = target.canonicalFile
-                if (!canonical.path.startsWith(canonicalRoot.path + File.separator) &&
-                    canonical.path != canonicalRoot.path
-                ) {
-                    zis.closeEntry()
+        // Actions 的 STORED 条目可以把大小放在尾部描述符，须从中央目录读取。
+        ZipFile(zip).use { archive ->
+            for (entry in archive.entries().asSequence()) {
+                val target = File(destDir, entry.name).canonicalFile
+                if (!target.path.startsWith(canonicalRoot.path + File.separator)) continue
+                if (entry.isDirectory) {
+                    target.mkdirs()
                     continue
                 }
-                if (entry.isDirectory) {
-                    canonical.mkdirs()
-                } else {
-                    canonical.parentFile?.mkdirs()
-                    canonical.outputStream().use { out -> zis.copyTo(out) }
-                    written += canonical
+                target.parentFile?.mkdirs()
+                val temp = File.createTempFile("extract-", ".part", target.parentFile)
+                try {
+                    val crc = CRC32()
+                    val length = CheckedInputStream(archive.getInputStream(entry), crc).use { input ->
+                        temp.outputStream().use { input.copyTo(it) }
+                    }
+                    require(length == entry.size && crc.value == entry.crc) { "产物校验失败" }
+                    check(temp.renameTo(target)) { "产物保存失败" }
+                    written += target
+                } finally {
+                    temp.delete()
                 }
-                zis.closeEntry()
             }
         }
         return written

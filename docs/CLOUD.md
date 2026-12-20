@@ -12,8 +12,8 @@
 
 | 事实 | 后果 |
 | --- | --- |
-| 云端机器是一台**干净的 Ubuntu**，不是你手表的环境 | 没有 JDK、没有 Android SDK、没有 Python 包。需要什么得自己装（或换一个装好的模板） |
-| 执行目录是**你仓库的一份全新 checkout** | 手表上 `write_file` 写的文件会**自动打包上传**，但仓库里原有的文件也在那儿 |
+| 云端机器是一台**干净的 Ubuntu**，不是你手表的环境 | 预装工具版本可能变化。Android 模板固定 JDK 17，并检查 Android SDK |
+| 执行目录取决于模板 | 通用命令在仓库中解包。Android 工作区模式在独立目录中解包，不检出宿主仓库 |
 | 产物**不会自动回来** | 只有被 `upload-artifact` 上传的东西才会下载回手表。模板上传的是 `dsh-out/` 目录 |
 
 最后一条是踩坑最多的地方，见第四节。
@@ -26,8 +26,8 @@ App 内置两个模板，装进你仓库后就是 `.github/workflows/` 下的两
 
 | | `dsh-run.yml` | `dsh-build.yml` |
 | --- | --- | --- |
-| 干什么 | 跑**任意命令** | 构建**本项目（DSH-Watch）**的 APK |
-| 参数 | `command`（必填） | `variant`（debug/release）、`with_python` |
+| 干什么 | 跑**任意命令** | 构建工作区或指定仓库的 APK |
+| 参数 | `command`（必填） | `variant`（debug/release）、`extra_tasks`、`source_repo`、客户端生成的 `workspace_zip` |
 | 环境 | 基础 Ubuntu | JDK 17 + Android SDK + Gradle 缓存 |
 | 不接受 | — | **不接受 `command`**，传了直接 422 |
 
@@ -37,9 +37,7 @@ App 内置两个模板，装进你仓库后就是 `.github/workflows/` 下的两
 - 要**跑别的东西**（Python 脚本、C 程序、Go 编译）→ `dsh-run.yml`
 - 不确定 → 先想"需不需要 JDK/Android SDK"，需要就用 `dsh-build.yml`
 
-> ⚠️ `dsh-build.yml` 里的构建命令是 `./gradlew :app:assembleDebug`，
-> **只对 DSH-Watch 这个仓库有效**。它不是一个通用的 Android 构建器 ——
-> 想构建别的 Android 项目，得自己在仓库里写一个 workflow。
+> 升级旧模板时，在设置 → 执行与编译 → 安装 workflow 模板更新目标仓库。客户端会在提交前检查 `workspace_zip` 支持，防止工作区被忽略。
 
 ---
 
@@ -68,21 +66,15 @@ App 内置两个模板，装进你仓库后就是 `.github/workflows/` 下的两
 注意最后那个 `cp main dsh-out/` —— 不加的话，程序编译出来了、也运行了，
 但**你不会拿到那个二进制文件**（原因见第四节）。
 
-### 3.3 构建本项目的 APK
+### 3.3 构建 Android APK
 
 ```
-cloud_build workflow=dsh-build.yml
-            inputs={"variant":"debug"}
+cloud_build preset=android_debug
+cloud_build preset=android_release source=repository
+cloud_build preset=android_debug inputs={"source_repo":"owner/repo"}
 ```
 
-**不要传 `command`**。这个模板不接受它，传了会返回：
-
-```
-422  Unexpected inputs provided: ["command"]
-```
-
-想要含 Python 引擎的 full 包：`inputs={"variant":"debug","with_python":"true"}`。
-产物是 `dsh-out/` 里的 APK，会自动下载到会话的 `artifacts/apk/` 下。
+三个例子分别构建本次会话工作区、目标仓库当前选定分支、指定公开仓库默认分支。工作区需包含 `app/build.gradle` 或 `app/build.gradle.kts`。产物下载到会话的 `artifacts/apk/` 下。
 
 ---
 
@@ -135,7 +127,7 @@ App 现在会明确告诉你这句话，而不是留下一个空白的 `artifact
 | `422 通常是分支名不存在` | 旧版 App 的兜底文案，真实原因同上 | 升级到 v1.4 修复版 |
 | `运行成功但没有可下载的产物` | 产物不在 `dsh-out/`，也不在自动收集目录 | 命令末尾加 `cp <产物> dsh-out/` |
 | `python: can't open file '.../main.py'` | 旧版没有自动上传工作目录 | 升级到 v1.4 |
-| `./gradlew: not found` 或 `JAVA_HOME` 报错 | 用 `dsh-run.yml` 跑 gradle，那台机器没有 JDK | 改用 `dsh-build.yml` |
+| `./gradlew: not found` 或 `JAVA_HOME` 报错 | 缺少 wrapper 或 runner 默认 JDK 版本不兼容 | 改用 `dsh-build.yml` |
 | `Could not find or load main class`（gradle 相关） | 同上 | 同上 |
 | `401 / 403` | Token 无效或没有 Actions 权限 | 重新生成 PAT，勾 `repo` + `workflow` |
 | `404 地址不对` | 仓库字段写成了 URL | 只写 `owner/repo` |
@@ -144,33 +136,11 @@ App 现在会明确告诉你这句话，而不是留下一个空白的 `artifact
 
 ---
 
-## 六、想让它"从零造一个 App"？先看清楚成本
+## 六、工作区 Android 工程
 
-云端能编译 Android 项目，但从零造一个能装的 APK 需要三样东西同时具备：
+在工作区根目录放置 Gradle 设置、构建文件和 `app` 模块。工作区使用 Gradle 8.11.1，执行 `:app:assembleDebug` 或 `:app:assembleRelease`。模板会检查 APK 的 ZIP 结构和清单，找不到对应产物时构建失败。Debug APK 可直接安装，工作区 Release 需要自行处理签名，模板不会给工作区或外部项目提供宿主仓库的签名密钥。
 
-| 需要 | 现状 |
-| --- | --- |
-| 完整项目骨架（gradle wrapper、`build.gradle`、`AndroidManifest.xml`、源码） | App 可以在工作空间里写出来，但**这些文件会被传到仓库根**，和你仓库原有内容混在一起 |
-| JDK + Android SDK | 只有 `dsh-build.yml` 装了；`dsh-run.yml` 是干净 Ubuntu |
-| 签名 | 不签名的 APK 只有 debug 签名，能装但**不能覆盖安装正式版** |
-
-**`dsh-build.yml` 只构建 DSH-Watch 自身** —— 它跑的是仓库根那个 `./gradlew`。
-构建别的项目得自己写 workflow，至少要有：
-
-```yaml
-- uses: actions/setup-java@v4
-  with: { distribution: temurin, java-version: '17' }
-- uses: android-actions/setup-android@v3
-- run: ./gradlew assembleDebug
-```
-
-光装 Android SDK 就要 1–3 分钟，每次触发都付这个代价。
-
-**更现实的路径**：把项目骨架（所有 `gradle` 文件 + 一个空 Activity）**一次性**提交进仓库，
-之后每次只让 AI 改源码 —— 云端就是增量构建，几十秒出包。
-
-> 换句话说：让它"改 App"很顺，让它"从零造一个 App 并交付可安装的包"，
-> 需要你先花一次时间把骨架准备好。这不是工具的限制，是 Android 构建本身的成本。
+Android 工作区 ZIP 转为 Base64 后最多 55,000 字符。自动排除构建输出、下载产物、Gradle 缓存和常见签名文件。上传前仍需自行检查项目中是否包含敏感信息。大项目可以用 `files` 选择必要文件或显式指定仓库源码。
 
 ---
 

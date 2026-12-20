@@ -369,7 +369,7 @@ class GitHubApi internal constructor(private val endpoint: String, private val t
             } catch (e: GitHubException) {
                 if (e.code != 422 || retried) throw e
                 val rejected = CloudTargets.parseRejectedInputs(e.message.orEmpty())
-                if (rejected.any { it in setOf("command", "node_version", "variant", "extra_tasks", "source_repo") }) throw e
+                if (rejected.any { it in setOf("command", "node_version", "variant", "extra_tasks", "source_repo", "workspace_zip") }) throw e
                 if (rejected.isEmpty() || current.keys.none { it in rejected }) throw e
                 current = current.filterKeys { it !in rejected }
                 retried = true

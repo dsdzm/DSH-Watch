@@ -195,9 +195,9 @@ object AdbShell {
                     },
                 )
                 _state.value = State.On(client.endpoint)
-                var text = out.toString(Charsets.UTF_8)
+                var text = out.toString("UTF-8")
                 if (truncated) text += "\n…（输出超过 $MAX_OUTPUT 字符，已截断）"
-                ShellOutcome(code, text, err.toString(Charsets.UTF_8))
+                ShellOutcome(code, text, err.toString("UTF-8"))
             } catch (e: AdbException) {
                 val timeout = e.message?.contains("超时") == true
                 val hex = client.diagnostics
@@ -208,8 +208,8 @@ object AdbShell {
                 if (!timeout) _state.value = State.Failed(client.endpoint, msg)
                 ShellOutcome(
                     exitCode = -1,
-                    stdout = out.toString(Charsets.UTF_8),
-                    stderr = err.toString(Charsets.UTF_8),
+                    stdout = out.toString("UTF-8"),
+                    stderr = err.toString("UTF-8"),
                     timedOut = timeout,
                     error = msg,
                 )
@@ -218,7 +218,7 @@ object AdbShell {
             } catch (e: Throwable) {
                 val msg = "ADB 执行失败：${e.message ?: e.javaClass.simpleName}（${e.javaClass.simpleName}）"
                 _state.value = State.Failed(client.endpoint, msg)
-                ShellOutcome(-1, out.toString(Charsets.UTF_8), err.toString(Charsets.UTF_8), error = msg)
+                ShellOutcome(-1, out.toString("UTF-8"), err.toString("UTF-8"), error = msg)
             } finally {
                 client.close()
             }
@@ -259,17 +259,17 @@ object AdbShell {
                         onStderr = { chunk -> if (err.size() < MAX_OUTPUT) err.write(chunk) },
                     )
                     sink.flush()
-                    ShellOutcome(code, "", err.toString(Charsets.UTF_8))
+                    ShellOutcome(code, "", err.toString("UTF-8"))
                 }
             } catch (e: AdbException) {
                 val timeout = e.message?.contains("超时") == true
                 if (!timeout) _state.value = State.Failed(client.endpoint, e.message ?: "连接失败")
-                ShellOutcome(-1, "", err.toString(Charsets.UTF_8), timedOut = timeout, error = e.message ?: "ADB 执行失败")
+                ShellOutcome(-1, "", err.toString("UTF-8"), timedOut = timeout, error = e.message ?: "ADB 执行失败")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 ShellOutcome(
-                    -1, "", err.toString(Charsets.UTF_8),
+                    -1, "", err.toString("UTF-8"),
                     error = "ADB 执行失败：${e.message ?: e.javaClass.simpleName}（${e.javaClass.simpleName}）",
                 )
             } finally {

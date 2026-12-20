@@ -1,6 +1,6 @@
 # DSH Android 构建模板
 #
-# 由手表端 App 的 cloud_build 工具触发，用来在云端构建本项目的 APK ——
+# 由手表端 App 的 cloud_build 工具触发，用来构建工作区或指定仓库的 APK ——
 # 手表上改代码、云端出可安装的包，这是本机永远做不到的那一类需求。
 #
 # 说明：release 包必须签名才能安装。仓库里不含密钥，所以默认产出的是
@@ -21,11 +21,16 @@ on:
           - debug
           - release
         default: debug
-      source_repo:
-        description: '当前仓库不含源码时，从这个仓库取（owner/repo）'
+      workspace_zip:
+        description: 'App 上传的工作区 ZIP（Base64），留空时使用仓库源码'
         required: false
         type: string
-        default: dsdzm/DSH-Watch
+        default: ''
+      source_repo:
+        description: '指定公开仓库 owner/repo，留空使用当前仓库'
+        required: false
+        type: string
+        default: ''
       extra_tasks:
         description: '额外 Gradle 任务（空格分隔），例如单元测试：:app:testDebugUnitTest'
         required: false
@@ -42,32 +47,32 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        if: inputs.workspace_zip == '' && inputs.source_repo == ''
+        with:
+          persist-credentials: false
 
-      # 目标仓库常常只是用来放 workflow 的（例如 dsdzm/dsh-），里面没有 gradlew —
-      # 手表端 dispatch 时源码没有跟着过来（inputs 装不下整个工程）。
-      # 这种情况从 source_repo 浅克隆一份再构建，而不是在空目录里执行 ./gradlew。
       - name: Locate project
         shell: bash
         env:
           SOURCE_REPO: ${{ inputs.source_repo }}
         run: |
           set -euo pipefail
-          if [ -f gradlew ]; then
-            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-            echo "当前仓库自带源码，直接构建"
-            exit 0
+          WORKSPACE_ZIP="$(jq -r '.inputs.workspace_zip // empty' "$GITHUB_EVENT_PATH")"
+          if [[ -n "$WORKSPACE_ZIP" ]]; then
+            [[ -z "$SOURCE_REPO" ]] || { echo '::error::不能同时指定工作区和仓库'; exit 1; }
+            dir="$(mktemp -d "$GITHUB_WORKSPACE/dsh-project.XXXXXXXX")"
+            printf '%s' "$WORKSPACE_ZIP" | base64 -d > "$RUNNER_TEMP/project.zip"
+            unzip -q "$RUNNER_TEMP/project.zip" -d "$dir"
+            echo '构建本次上传的工作区'
+          elif [[ -n "$SOURCE_REPO" ]]; then
+            [[ "$SOURCE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || exit 1
+            git clone --depth 1 "https://github.com/$SOURCE_REPO.git" src
+            dir=src
+          else
+            dir=.
           fi
-          if [ -z "${SOURCE_REPO:-}" ]; then
-            echo "::error::当前仓库没有 gradlew，且没有填 source_repo"
-            exit 1
-          fi
-          echo "当前仓库没有 gradlew，从 $SOURCE_REPO 取源码"
-          git clone --depth 1 "https://github.com/$SOURCE_REPO.git" src || {
-            echo "::error::克隆 $SOURCE_REPO 失败 —— 仓库要公开，名字写成 owner/repo"
-            exit 1
-          }
-          echo "PROJECT_DIR=src" >> "$GITHUB_ENV"
-          ls src | head -20
+          [[ -f "$dir/app/build.gradle" || -f "$dir/app/build.gradle.kts" ]] || { echo '::error::所选项目缺少 app 模块'; exit 1; }
+          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -118,6 +123,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
+          gradle-version: '8.11.1'
+          cache-read-only: ${{ inputs.workspace_zip != '' || inputs.source_repo != '' }}
           # 旧版 actions/cache 手工缓存了 wrapper；这里显式带上，避免每次重下 Gradle
           gradle-home-cache-includes: |
             caches
@@ -128,6 +135,7 @@ jobs:
       # 不命中，那一次要全量重下约 470MB。所以这里先测速，只有上游快 1.5 倍以上
       # 才把 google() 提到阿里云前面；两个源都测不到时保持原样。
       - name: Probe Maven sources
+        if: inputs.workspace_zip == ''
         shell: bash
         run: |
           set -euo pipefail
@@ -244,20 +252,25 @@ jobs:
 
       - name: Build
         shell: bash
+        env:
+          EXTRA: ${{ inputs.extra_tasks }}
         run: |
           set -o pipefail
           cd "$PROJECT_DIR"
           ARGS=":app:assemble${{ inputs.variant == 'release' && 'Release' || 'Debug' }}"
           # 额外任务：想顺手跑单元测试就用它，不必另建一条 workflow。
           # 放在 assemble 之后 —— 先保证包能出，再让测试决定成败。
-          EXTRA="${{ inputs.extra_tasks }}"
           if [ -n "$EXTRA" ]; then ARGS="$ARGS $EXTRA"; fi
           echo "Gradle tasks: $ARGS"
-          chmod +x ./gradlew
+          GRADLE=gradle
+          if [[ -f gradlew && -f gradle/wrapper/gradle-wrapper.jar ]]; then
+            chmod +x ./gradlew
+            GRADLE=./gradlew
+          fi
 
           START="$(date +%s)"
           set +e
-          ./gradlew $ARGS --build-cache --no-daemon --console=plain --profile 2>&1 | tee "$GITHUB_WORKSPACE/gradle-build.log"
+          "$GRADLE" $ARGS --build-cache --no-daemon --console=plain --profile 2>&1 | tee "$GITHUB_WORKSPACE/gradle-build.log"
           RC=${PIPESTATUS[0]}
           set -e
           END="$(date +%s)"
@@ -294,32 +307,25 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect APKs
-        if: always()
         shell: bash
+        env:
+          VARIANT: ${{ inputs.variant }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p dsh-out
-          find "${PROJECT_DIR:-.}/app/build/outputs/apk" -name "*.apk" -exec cp {} dsh-out/ \; || true
-          ls -la dsh-out || true
-
-          # 构建被中断时 Gradle 会留下半截 apk：文件在、能上传、装的时候才报
-          # 「解析软件包时出现问题」。这里当场判死，日志第一屏就能看到原因。
           shopt -s nullglob
-          for f in dsh-out/*.apk; do
-            if ! unzip -tq "$f" > /dev/null 2>&1; then
-              echo "::error::产物损坏（缺 zip 中央目录，多半是构建中断或磁盘写满）：$f"
-              exit 1
-            fi
-            if [ "$(stat -c%s "$f")" -lt 3000000 ]; then
-              echo "::error::产物只有 $(stat -c%s "$f") 字节，疑似未完成：$f"
-              exit 1
-            fi
+          files=("$PROJECT_DIR/app/build/outputs/apk/$VARIANT/"*.apk)
+          (( ${#files[@]} > 0 )) || { echo '::error::没有生成所选类型的 APK'; exit 1; }
+          for f in "${files[@]}"; do
+            unzip -tq "$f"
+            unzip -p "$f" AndroidManifest.xml > /dev/null
+            cp "$f" dsh-out/
           done
 
       # 可选签名。四个 Secret 配齐就出可直接安装的包；不配则保持 unsigned，
       # 但会在 Job Summary 里说清楚「装了会失败」，而不是让人自己猜。
       - name: Sign APKs
-        if: always()
+        if: inputs.workspace_zip == '' && inputs.source_repo == '' && inputs.variant == 'release'
         shell: bash
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -364,13 +370,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifacts
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: apk
-          compression-level: 0
-          path: dsh-out
-          if-no-files-found: warn
+          compression-level: 6
+          path: dsh-out/*.apk
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload build profile and log

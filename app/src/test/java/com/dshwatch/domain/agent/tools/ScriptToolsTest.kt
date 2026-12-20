@@ -353,6 +353,56 @@ class CloudToolsTest {
         github = com.dshwatch.domain.agent.cloud.GitHubApi { "" },
     )
 
+    @Test fun `stored zip with descriptor extracts and verifies crc before replacing apk`() {
+        val zip = tmp.newFile("apk.zip")
+        val dir = tmp.newFolder("artifacts")
+        // Non-seekable ZIP writer, method STORED, general purpose bit 3 set.
+        val raw = java.util.Base64.getDecoder().decode("UEsDBBQACAAAAKhOlF0AAAAAAAAAAAAAAAAIAAAAdGVzdC5hcGthcGtQSwcII7kLQwMAAAADAAAAUEsBAhQDFAAIAAAAqE6UXSO5C0MDAAAAAwAAAAgAAAAAAAAAAAAAAIABAAAAAHRlc3QuYXBrUEsFBgAAAAABAAEANgAAADkAAAAAAA==")
+        zip.writeBytes(raw)
+        val file = CloudTools.unzip(zip, dir).single()
+        assertThat(file.readText()).isEqualTo("apk")
+        raw[38] = 0
+        zip.writeBytes(raw)
+        assertThat(runCatching { CloudTools.unzip(zip, dir) }.isFailure).isTrue()
+        assertThat(file.readText()).isEqualTo("apk")
+    }
+
+    @Test fun `android preset sends workspace only to a compatible workflow`() = kotlinx.coroutines.runBlocking<Unit> {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            fun reply(value: String) = okhttp3.mockwebserver.MockResponse().setBody(value)
+            fun workflow(inputs: String): okhttp3.mockwebserver.MockResponse {
+                val yaml = "on:\n  workflow_dispatch:\n    inputs:\n      variant:\n$inputs"
+                return reply("""{"content":"${java.util.Base64.getEncoder().encodeToString(yaml.toByteArray())}"}""")
+            }
+            server.enqueue(workflow(""))
+            server.enqueue(workflow("      workspace_zip:"))
+            server.enqueue(reply("""{"workflow_runs":[]}"""))
+            server.enqueue(reply("""{"workflow_run_id":42}"""))
+            val ctx = ToolContext(null, WorkspaceStore(tmp.newFolder("ws")),
+                UsageRepository(tmp.newFolder("usage"), kotlinx.serialization.json.Json), { testProfile() },
+                settings = { AppSettings(cloudBuildEnabled = true, cloudRepo = "o/r") },
+                github = com.dshwatch.domain.agent.cloud.GitHubApi(server.url("/").toString().trimEnd('/')) { "test" })
+            val root = ctx.workspace.rootDir()
+            for (path in listOf("app/build.gradle", "local.properties", "app/build/output.bin", "artifacts/app.apk", "key.jks", "app/src/main/java/build/Main.java")) {
+                root.resolve(path).apply { parentFile!!.mkdirs(); writeText("fixture") }
+            }
+            val args = buildJsonObject { put("preset", "android_debug"); put("wait", false) }
+            val tool = CloudTools.CloudBuildTool
+            assertThat(tool.execute(args, ctx).ok).isFalse()
+            assertThat(server.requestCount).isEqualTo(1)
+            assertThat(tool.execute(args, ctx).cloudPending).isTrue()
+            repeat(3) { server.takeRequest() }
+            val body = server.takeRequest().body.readUtf8()
+            val json = kotlinx.serialization.json.Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
+            val inputs = json["inputs"] as kotlinx.serialization.json.JsonObject
+            val raw = (inputs["workspace_zip"] as kotlinx.serialization.json.JsonPrimitive).content
+            val data = java.util.Base64.getMimeDecoder().decode(raw)
+            java.util.zip.ZipInputStream(data.inputStream()).use { zip ->
+                assertThat(generateSequence { zip.nextEntry?.name }.toList()).containsExactly("app/build.gradle", "app/src/main/java/build/Main.java")
+            }
+        }
+    }
+
     @Test
     fun `cloud_build refuses when disabled`() = runTest {
         val result = CloudTools.CloudBuildTool.execute(

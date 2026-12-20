@@ -81,13 +81,13 @@ object CloudPayload {
      * [files] 为空时递归整个目录；给了就只打这些相对路径 ——
      * 文件太多、太大时，这是"只带必要的东西"的出口。
      */
-    fun pack(root: File, files: List<String>): Outcome {
+    fun pack(root: File, files: List<String>, android: Boolean = false): Outcome {
         // 目录不存在通常意味着"还没写过任何文件"，命令本身可能是自足的
         // （例如 `npm install`），所以这里不当作错误，让命令照原样跑
         if (!root.isDirectory) return Outcome.Nothing
 
         val targets: List<Pair<String, File>> = if (files.isEmpty()) {
-            collect(root)
+            collect(root, android = android)
         } else {
             files.mapNotNull { raw ->
                 val rel = raw.trim().trimStart('/').removePrefix("./")
@@ -98,6 +98,7 @@ object CloudPayload {
                     return@mapNotNull null
                 }
                 if (!file.isFile) return@mapNotNull null
+                if (android && (excludedPath(rel) || skipFile(file) || file.canonicalFile != File(root.canonicalFile, rel))) return@mapNotNull null
                 rel to file
             }
         }
@@ -111,6 +112,9 @@ object CloudPayload {
         }
         if (targets.isEmpty()) return Outcome.Nothing
 
+        if (android && targets.none { it.first == "app/build.gradle" || it.first == "app/build.gradle.kts" }) {
+            return Outcome.Failed("选定工作区缺少 app/build.gradle 或 app/build.gradle.kts，请核对项目根目录。不会改为构建仓库。")
+        }
         val rawBytes = targets.sumOf { it.second.length() }
         val zipped = runCatching {
             val buffer = ByteArrayOutputStream()
@@ -128,7 +132,7 @@ object CloudPayload {
 
         // 折成 76 列：既好读，也避免超长单行带来的各种意外
         val base64 = Base64.getMimeEncoder(76, byteArrayOf(10)).encodeToString(zipped)
-        if (base64.length > MAX_BASE64_CHARS) {
+        if (base64.length > (if (android) 55_000 else MAX_BASE64_CHARS)) {
             return Outcome.TooLarge(targets.size, rawBytes, base64.length)
         }
         return Outcome.Ok(Packed(base64, targets.size, rawBytes))
@@ -153,13 +157,23 @@ object CloudPayload {
         append(command)
     }
 
-    private fun collect(dir: File, prefix: String = ""): List<Pair<String, File>> {
+    private val excludedAndroid = EXCLUDED_DIRS + setOf(".git", ".gradle", ".kotlin", ".idea", "dsh-out", "signing")
+    private fun excludedPath(rel: String): Boolean {
+        val parts = rel.split('/')
+        return parts.any { it in excludedAndroid || it == ".." } || "build" in parts.takeWhile { it != "src" }
+    }
+    private fun skipFile(file: File) = file.name in setOf("gradle-wrapper.jar", "local.properties", "keystore.properties") ||
+        file.name.startsWith(".env") || file.extension.lowercase() in setOf("jks", "keystore", "apk", "aab")
+
+    private fun collect(dir: File, prefix: String = "", android: Boolean = false): List<Pair<String, File>> {
         val out = mutableListOf<Pair<String, File>>()
         dir.listFiles()?.sortedBy { it.name }?.forEach { item ->
             val rel = if (prefix.isEmpty()) item.name else "$prefix/${item.name}"
             when {
-                item.isDirectory && item.name in EXCLUDED_DIRS -> Unit
-                item.isDirectory -> out += collect(item, rel)
+                java.nio.file.Files.isSymbolicLink(item.toPath()) -> Unit
+                item.isDirectory && (if (android) excludedPath(rel) else item.name in EXCLUDED_DIRS) -> Unit
+                android && item.isFile && skipFile(item) -> Unit
+                item.isDirectory -> out += collect(item, rel, android)
                 item.isFile -> out += rel to item
             }
         }
