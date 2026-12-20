@@ -42,7 +42,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -293,20 +292,27 @@ private fun DrawScope.drawAxes(
     val y0 = py(0f)
     drawLine(axis, Offset(0f, y0), Offset(size.width, y0), 1f)
     drawLine(axis, Offset(x0, 0f), Offset(x0, size.height), 1f)
-    // 刻度只画整数位，且步长随缩放变化，避免密到糊成一条线
-    val step = when {
-        k > 60 -> 1f
-        k > 30 -> 2f
-        k > 12 -> 5f
-        else -> 10f
-    }
-    val from = (scene.minX / step).toInt() - 1
-    val to = (scene.maxX / step).toInt() + 1
-    for (i in from..to) {
+    val span = maxOf(scene.maxX - scene.minX, scene.maxY - scene.minY)
+    val step = axisStep(span, k)
+    for (i in -64..64) {
+        if (i == 0) continue
         val v = i * step
         val x = px(v)
-        drawLine(axis, Offset(x, y0 - 3f), Offset(x, y0 + 3f), 1f)
+        val y = py(v)
+        if (x in 0f..size.width) drawLine(axis, Offset(x, y0 - 3f), Offset(x, y0 + 3f), 1f)
+        if (y in 0f..size.height) drawLine(axis, Offset(x0 - 3f, y), Offset(x0 + 3f, y), 1f)
     }
+}
+
+internal fun axisStep(span: Float, scale: Float): Float {
+    val target = maxOf(span / 64.0, 30.0 / scale)
+    val unit = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(target)))
+    return (unit * when {
+        target <= unit -> 1
+        target <= 2 * unit -> 2
+        target <= 5 * unit -> 5
+        else -> 10
+    }).toFloat()
 }
 
 object Geometry {
@@ -392,8 +398,8 @@ object Geometry {
             val arr = el as? JsonArray
             if (arr != null) {
                 if (arr.size < 2) return null
-                val x = (arr[0] as? JsonPrimitive)?.doubleOrNull?.toFloat()
-                val y = (arr[1] as? JsonPrimitive)?.doubleOrNull?.toFloat()
+                val x = (arr[0] as? JsonPrimitive)?.coordinate()
+                val y = (arr[1] as? JsonPrimitive)?.coordinate()
                 return if (x != null && y != null) x to y else null
             }
             val obj = el as? JsonObject
@@ -432,7 +438,7 @@ object Geometry {
         (root["circles"] as? JsonArray)?.forEach { el ->
             val o = el as? JsonObject ?: return@forEach
             val center = resolve(o["center"]) ?: return@forEach
-            val r = o.num("r")
+            val r = o.num("r") ?: o.num("radius")
             if (r != null && r > 0) {
                 circles += Circle(center.first, center.second, r)
             } else {
@@ -484,8 +490,8 @@ object Geometry {
                 }
                 "circle" -> {
                     val c = resolve(o["center"]) ?: return@forEach
-                    val r = o.num("r")
-                    if (r != null) circles += Circle(c.first, c.second, r)
+                    val r = o.num("r") ?: o.num("radius")
+                    if (r != null && r > 0) circles += Circle(c.first, c.second, r)
                 }
             }
         }
@@ -493,7 +499,7 @@ object Geometry {
         // 只有「一个图元都没有」才算失败。模型可以只用内联坐标或只给文字，
         // 那同样是有效的图，不该被打成解析失败。
         if (points.isEmpty() && segments.isEmpty() && lines.isEmpty() &&
-            circles.isEmpty() && polygons.isEmpty() && texts.isEmpty()
+            circles.isEmpty() && polygons.isEmpty() && angles.isEmpty() && texts.isEmpty()
         ) {
             return null
         }
@@ -516,6 +522,11 @@ object Geometry {
          * 只按点/线段算视野的话，标签会落到画布外被裁掉 —— 用户看到的是一张
          * 缺了标注的图。代价是极端坐标会把整张图缩小，但那是模型写错，不是布局问题。
          */
+        polygons.forEach { poly -> poly.forEach { (x, y) -> xs += x; ys += y } }
+        angles.forEach {
+            xs += it.cx; xs += it.a.first; xs += it.b.first
+            ys += it.cy; ys += it.a.second; ys += it.b.second
+        }
         texts.forEach { xs += it.x; ys += it.y }
         if (xs.isEmpty()) {
             xs += -1f; xs += 1f; ys += -1f; ys += 1f
@@ -525,8 +536,8 @@ object Geometry {
         var maxX = xs.max()
         var minY = ys.min()
         var maxY = ys.max()
-        if (abs(maxX - minX) < 0.001f) { minX -= 1f; maxX += 1f }
-        if (abs(maxY - minY) < 0.001f) { minY -= 1f; maxY += 1f }
+        if (abs(maxX - minX) < 0.001f) { val d = maxOf(1f, abs(minX) * 1e-5f); minX -= d; maxX += d }
+        if (abs(maxY - minY) < 0.001f) { val d = maxOf(1f, abs(minY) * 1e-5f); minY -= d; maxY += d }
         /*
          * 要坐标系就得让原点进视野。
          *
@@ -569,15 +580,17 @@ object Geometry {
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
+    private fun JsonPrimitive.coordinate() = doubleOrNull?.toFloat()?.takeIf { it.isFinite() && abs(it) <= 1e30f }
+
     private fun JsonObject.num(key: String): Float? =
-        (this[key] as? JsonPrimitive)?.doubleOrNull?.toFloat()
+        (this[key] as? JsonPrimitive)?.coordinate()
 
     /** 坐标可能写成 at:[x,y]、x/y、或 pos:[x,y] */
     private fun JsonObject.xy(): Pair<Float, Float>? {
-        (this["at"] as? JsonArray)?.let { arr ->
+        ((this["at"] ?: this["pos"]) as? JsonArray)?.let { arr ->
             if (arr.size >= 2) {
-                val x = arr[0].jsonPrimitive.doubleOrNull?.toFloat()
-                val y = arr[1].jsonPrimitive.doubleOrNull?.toFloat()
+                val x = (arr[0] as? JsonPrimitive)?.coordinate()
+                val y = (arr[1] as? JsonPrimitive)?.coordinate()
                 if (x != null && y != null) return x to y
             }
         }

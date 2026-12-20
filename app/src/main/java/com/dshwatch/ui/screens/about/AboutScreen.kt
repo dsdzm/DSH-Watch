@@ -117,6 +117,22 @@ fun AboutScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            SettingCard {
+                KeyValueRow(s.version, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                SettingRow(
+                    title = s.groupConnection,
+                    subtitle = if (s.isChinese) "检查更新与切换更新通道" else "Check for updates and select a channel",
+                    trailing = "›",
+                    onClick = { nav.push(Screen.SettingsGroup(com.dshwatch.ui.screens.settings.SettingsGroups.CONNECTION)) },
+                )
+            }
+            SectionHeader(s.aboutIntro)
+            SettingCard {
+                InfoBlock(title = s.appFeatures, body = s.appFeaturesText)
+                InfoBlock(title = s.techStack, body = s.techStackText)
+                InfoBlock(title = s.inspiredBy, body = s.inspiredByText)
+            }
+
             // ---------------- 关于作者 ----------------
             SectionHeader(s.aboutAuthor)
             SettingCard {
@@ -207,14 +223,6 @@ fun AboutScreen(
                 )
             }
 
-            // ---------------- 应用介绍 ----------------
-            SectionHeader(s.aboutIntro)
-            SettingCard {
-                InfoBlock(title = s.techStack, body = s.techStackText)
-                InfoBlock(title = s.inspiredBy, body = s.inspiredByText)
-                InfoBlock(title = s.appFeatures, body = s.appFeaturesText)
-            }
-
             // ---------------- 更新日志 ----------------
             SectionHeader(s.aboutChangelog)
             /*
@@ -275,12 +283,6 @@ fun AboutScreen(
             // ---------------- 设备信息 ----------------
             SectionHeader(s.deviceInfo)
             SettingCard {
-                KeyValueRow(s.version, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                /*
-                 * 「检查更新」已移到 设置 → 连接与关于：那里和「自动检查更新」开关在一起，
-                 * 用户想管更新这件事时只需要去一个地方。这里只留版本号本身 ——
-                 * 关于页是「看这个应用是什么」的地方，不是一个操作台。
-                 */
                 info.forEach { (k, v) -> KeyValueRow(k, v) }
                 Spacer(Modifier.height(2.dp))
             }

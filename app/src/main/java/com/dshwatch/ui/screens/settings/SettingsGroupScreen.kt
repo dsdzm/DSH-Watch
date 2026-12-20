@@ -113,10 +113,21 @@ internal object SettingsGroups {
     const val BILI = "bili"
     const val QQ = "qq"
 
-    /** 顺序即一级页的显示顺序。插件、MCP、B站 紧跟「AI 能力」—— 它们扩展的都是能力 */
     val all = listOf(
-        ACCOUNT, MODEL, ABILITY, TASKS, PLUGINS, MCP, BILI, QQ, CHAT, APPEARANCE, FILES, DATA, RUNTIME, CONNECTION,
+        ACCOUNT, MODEL, CHAT, APPEARANCE,
+        ABILITY, TASKS, PLUGINS, MCP,
+        BILI, QQ,
+        FILES, DATA, RUNTIME, CONNECTION,
     )
+
+    fun heading(id: String, s: AppStrings): String? = when (id) {
+        ACCOUNT -> if (s.isChinese) "账号与模型" else "Account & models"
+        CHAT -> if (s.isChinese) "对话与界面" else "Chat & display"
+        ABILITY -> if (s.isChinese) "工具与自动化" else "Tools & automation"
+        BILI -> if (s.isChinese) "第三方服务" else "Integrations"
+        FILES -> if (s.isChinese) "数据与系统" else "Data & system"
+        else -> null
+    }
 
     fun title(id: String, s: AppStrings): String = when (id) {
         ACCOUNT -> if (s.isChinese) "账号" else "Account"

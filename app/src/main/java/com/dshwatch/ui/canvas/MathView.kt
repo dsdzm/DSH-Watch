@@ -886,35 +886,27 @@ object Latex {
                 if (toks.getOrNull(pos) is Tok.Close) pos++
                 return inner
             }
-            return parseAtom(depth)
+            return parseAtom(depth, attachScripts = false)
         }
 
-        private fun parseAtom(depth: Int): MathNode {
-            if (depth > MAX_DEPTH) return MathNode.Text("")
+        private fun parseAtom(depth: Int, attachScripts: Boolean = true): MathNode {
             val t = toks.getOrNull(pos) ?: return MathNode.Text("")
             pos++
-            return when (t) {
+            // 超限也必须消费一个 token，避免 parseSeq 和矩阵行循环停在原处。
+            if (depth > MAX_DEPTH) return MathNode.Text("")
+            val atom = when (t) {
                 is Tok.Open -> {
                     val inner = parseSeq(depth + 1, stopAtBrace = true)
                     if (toks.getOrNull(pos) is Tok.Close) pos++
-                    // 紧跟上下标时把整个分组当基底
-                    if (toks.getOrNull(pos) is Tok.Sup || toks.getOrNull(pos) is Tok.Sub) {
-                        parseScript(inner, depth)
-                    } else {
-                        inner
-                    }
+                    inner
                 }
-                is Tok.Ch -> {
-                    val base = MathNode.Sym(t.c.toString())
-                    if (toks.getOrNull(pos) is Tok.Sup || toks.getOrNull(pos) is Tok.Sub) {
-                        parseScript(base, depth)
-                    } else {
-                        base
-                    }
-                }
+                is Tok.Ch -> MathNode.Sym(t.c.toString())
                 is Tok.Cmd -> parseCommand(t.name, depth)
                 else -> MathNode.Text("")
             }
+            // 单字符参数只取一个原子，x_i^2 的上下标都属于 x。
+            val next = toks.getOrNull(pos)
+            return if (attachScripts && (next is Tok.Sup || next is Tok.Sub)) parseScript(atom, depth) else atom
         }
 
         private fun parseCommand(name: String, depth: Int): MathNode {
@@ -1126,7 +1118,11 @@ object Latex {
                     if (current.isNotEmpty()) { rows += toSeq(current); current = ArrayList() }
                     continue
                 }
-                if (t is Tok.Ch && t.c == '&') { pos++; continue }
+                if (t is Tok.Ch && t.c == '&') {
+                    pos++
+                    if (env.endsWith("matrix")) current += MathNode.Text("　")
+                    continue
+                }
                 current += parseAtom(depth + 1)
             }
             if (current.isNotEmpty()) rows += toSeq(current)

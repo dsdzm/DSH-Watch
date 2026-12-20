@@ -1046,10 +1046,10 @@ object Zh : AppStrings {
 
     override val aboutTitle = "关于"
     override val version = "版本"
-    override val aboutDesc = "非官方第三方 DSH 客户端：原生实现，手表与手机同一份 APK，按设备能力做渲染与内存优化。"
+    override val aboutDesc = "适用于 Android 手机和手表的第三方 AI 客户端。支持 OpenAI 兼容接口和 DSH 服务器。"
     override val builtWith = "Kotlin · Jetpack Compose · Material 3"
     override val deviceInfo = "设备信息"
-    override val sourceHint = "本项目基于开源社区的 DeepSeek Harness 客户端思路重写，与 DeepSeek 官方无关。"
+    override val sourceHint = "本项目与 DeepSeek 官方无隶属关系。"
 
     override val updateCheck = "检查更新"
     override val autoCheckUpdate = "自动检查更新"
@@ -1157,18 +1157,8 @@ object Zh : AppStrings {
     override val techStack = "开发技术栈"
     override val inspiredBy = "借鉴项目"
     override val appFeatures = "功能"
-    override val techStackText = "Kotlin + Jetpack Compose（Wear Material 3）\n" +
-        "自研 Markdown 渲染，不用 WebView（省 30–60MB 常驻内存）\n" +
-        "自研 LaTeX 排版 · 思维导图布局 · 几何画板，纯 Canvas 绘制，不引图库\n" +
-        "手写 SSE 流式解析 · 自研递归下降表达式求值\n" +
-        "OkHttp + kotlinx.serialization\n" +
-        "DataStore + Keystore 加密存储 · 文件级会话持久化\n" +
-        "单模块，R8 全量混淆"
-    override val inspiredByText = "DSH 服务器模式参考 dsh-workspace 的配对协议形态；\n" +
-        "B站读写接口参考开源第三方 B站终端（bili 终端类项目）的网页端实现；\n" +
-        "产品形态参考社区 DSH 客户端（如 dsh-android-app）的思路。\n" +
-        "本项目为独立实现，未复用上述项目的代码；\n" +
-        "界面与工程全部自研，手表与手机两套版式分别从原语搭起。"
+    override val techStackText = "使用 Kotlin 和 Jetpack Compose 开发，原生渲染 Markdown 和画布。会话保存在设备上。"
+    override val inspiredByText = "项目受 DeepSeek Harness 与社区客户端启发，由社区独立开发。"
     override val showMascot = "显示看板娘"
     override val mascotHint = "聊天空态插图与 AI 回复头像"
 
@@ -1191,13 +1181,7 @@ object Zh : AppStrings {
     override val agentAskPlaceholder = "也可以自己输入…"
 
     override val shareFailed = "导出失败"
-    override val appFeaturesText = "双内置通道：Agnes 与智谱 GLM 免费档，开箱即用；密钥由应用托管，用户只调参数\n" +
-        "多模态：对话页直接显示图片与视频，可附图提问\n" +
-        "文件问答：txt / md / docx / pdf / 代码，本地提取文本后随消息发送\n" +
-        "画布：LaTeX 公式、思维导图、几何图，AI 生成后可直接看、可全屏\n" +
-        "AI Agent：本地工具 + 多步循环，含真实 B站读写（收藏夹 / 点赞 / 投币 / 收藏）\n" +
-        "本地工作空间：真建文件 → 校验 → 打包成单文件 HTML，可预览可导出\n" +
-        "Token 用量看板 · 手表性能分档与圆屏安全边距"
+    override val appFeaturesText = "选择模型对话、阅读文档，或使用社区角色卡进行角色扮演。\n对话中可查看公式、思维导图和几何图，也可在工作空间编写和导出项目。\n图片输入取决于模型能力。内置通道随构建配置而异，云端编译需单独配置。"
 
     // ---------------- 执行与云端编译 ----------------
     override val execSectionTitle = "执行与编译"
@@ -1851,18 +1835,8 @@ object En : AppStrings {
     override val techStack = "Tech stack"
     override val inspiredBy = "Inspired by"
     override val appFeatures = "Features"
-    override val techStackText = "Kotlin + Jetpack Compose (Wear Material 3)\n" +
-        "Custom Markdown renderer, no WebView (saves 30-60MB RSS)\n" +
-        "Custom LaTeX layout, mind-map layout and geometry board, pure Canvas, no chart libs\n" +
-        "Hand-written SSE parser · custom recursive-descent expression evaluator\n" +
-        "OkHttp + kotlinx.serialization\n" +
-        "DataStore + Keystore encryption · file-backed conversation storage\n" +
-        "Single module, full R8 shrinking"
-    override val inspiredByText = "The DSH server mode follows the pairing protocol shape of dsh-workspace;\n" +
-        "Bilibili read/write calls follow the web endpoints used by open-source bili terminal projects;\n" +
-        "the product concept draws on community DSH clients (e.g. dsh-android-app).\n" +
-        "This project is an independent implementation and reuses none of their code;\n" +
-        "the UI and engineering are built from scratch, with separate layouts for watches and phones."
+    override val techStackText = "Kotlin and Jetpack Compose for Android phones and watches. Native Markdown and Canvas rendering. Conversations are stored locally."
+    override val inspiredByText = "DSH Watch is an independent community client inspired by DeepSeek Harness and its ecosystem."
     override val showMascot = "Show mascot"
     override val mascotHint = "Illustration and AI reply avatar"
 
@@ -1885,15 +1859,7 @@ object En : AppStrings {
     override val agentAskPlaceholder = "Or type your own…"
 
     override val shareFailed = "Export failed"
-    override val appFeaturesText = "Two built-in channels: Agnes and Zhipu GLM free tier, ready out of the box; " +
-        "keys are managed by the app, you only tune parameters\n" +
-        "Multimodal: images and videos shown inline in chat; ask questions about pictures\n" +
-        "File Q&A: txt / md / docx / pdf / code, text extracted on-device and sent with the message\n" +
-        "Canvas: LaTeX formulas, mind maps and geometry figures rendered in chat, expandable full screen\n" +
-        "AI Agent: on-device tools with a multi-step loop, including real Bilibili actions " +
-        "(favourites / like / coin / favourite)\n" +
-        "Local workspace: real files -> validation -> bundled single-file HTML, preview & export\n" +
-        "Token dashboard · watch performance tiers and round-screen safe insets"
+    override val appFeaturesText = "Chat with a configured model, ask about documents, or explore community roleplay cards.\nView formulas, mind maps and geometry in chat.\nImage input depends on the model. Built-in channels depend on build configuration. Cloud builds require setup."
 
     // ---------------- Execution & cloud build ----------------
     override val execSectionTitle = "Run & build"

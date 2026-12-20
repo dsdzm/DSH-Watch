@@ -78,19 +78,21 @@ fun M3eSettingsScreen(
         listState = listState,
     ) {
         M3eList(state = listState, modifier = Modifier.weight(1f)) {
-            item(key = "__hdr_config__") { M3eSectionHeader("配置") }
-
-            items(SettingsGroups.all.size, key = { SettingsGroups.all[it] }) { index ->
-                val id = SettingsGroups.all[index]
-                M3eCardRow(
-                    icon = m3eGroupIcon(id),
-                    title = SettingsGroups.title(id, s),
-                    subtitle = m3eSummaryOf(id, settings, s),
-                    onClick = { nav.push(Screen.SettingsGroup(id)) },
-                )
+            SettingsGroups.all.forEach { id ->
+                SettingsGroups.heading(id, s)?.let { heading ->
+                    item(key = "header_$id") { M3eSectionHeader(heading) }
+                }
+                item(key = id) {
+                    M3eCardRow(
+                        icon = m3eGroupIcon(id),
+                        title = SettingsGroups.title(id, s),
+                        subtitle = m3eSummaryOf(id, settings, s),
+                        onClick = { nav.push(if (id == SettingsGroups.ACCOUNT) Screen.DeepSeekAccount else Screen.SettingsGroup(id)) },
+                    )
+                }
             }
 
-            item(key = "__hdr_support__") { M3eSectionHeader("支持") }
+            item(key = "__hdr_support__") { M3eSectionHeader(if (s.isChinese) "支持" else "Support") }
 
             item(key = "__help__") {
                 M3eCardRow(

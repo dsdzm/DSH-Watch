@@ -231,19 +231,19 @@ object MathText {
 
             is MathNode.Script -> {
                 emit(node.base, b, base, colors, depth + 1)
-                node.sup?.let {
-                    b.withStyle(
-                        SpanStyle(
-                            fontSize = base * 0.68f,
-                            baselineShift = BaselineShift(0.42f),
-                        )
-                    ) { emit(it, this, base * 0.68f, colors, depth + 1) }
-                }
                 node.sub?.let {
                     b.withStyle(
                         SpanStyle(
                             fontSize = base * 0.68f,
                             baselineShift = BaselineShift(-0.18f),
+                        )
+                    ) { emit(it, this, base * 0.68f, colors, depth + 1) }
+                }
+                node.sup?.let {
+                    b.withStyle(
+                        SpanStyle(
+                            fontSize = base * 0.68f,
+                            baselineShift = BaselineShift(0.42f),
                         )
                     ) { emit(it, this, base * 0.68f, colors, depth + 1) }
                 }

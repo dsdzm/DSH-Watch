@@ -85,22 +85,26 @@ fun SettingsScreen(
             state = com.dshwatch.ui.wear.rememberKeptListState("settings"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(SettingsGroups.all.size) { index ->
-                val id = SettingsGroups.all[index]
-                WearCardRow(
-                    icon = groupIcon(id),
-                    title = SettingsGroups.title(id, s),
-                    subtitle = summaryOf(id, settings, s, account.signedIn, account.profile?.name),
-                    trailing = "›",
-                    onClick = {
-                        // 账号是独立页面：登录、余额、外部跳转都在里面，不需要二级设置页
-                        if (id == SettingsGroups.ACCOUNT) {
-                            nav.push(Screen.DeepSeekAccount)
-                        } else {
-                            nav.push(Screen.SettingsGroup(id))
-                        }
-                    },
-                )
+            SettingsGroups.all.forEach { id ->
+                SettingsGroups.heading(id, s)?.let { heading ->
+                    item(key = "header_$id") { com.dshwatch.ui.components.SectionHeader(heading) }
+                }
+                item(key = id) {
+                    WearCardRow(
+                        icon = groupIcon(id),
+                        title = SettingsGroups.title(id, s),
+                        subtitle = summaryOf(id, settings, s, account.signedIn, account.profile?.name),
+                        trailing = "›",
+                        onClick = {
+                            // 账号是独立页面：登录、余额、外部跳转都在里面，不需要二级设置页
+                            if (id == SettingsGroups.ACCOUNT) {
+                                nav.push(Screen.DeepSeekAccount)
+                            } else {
+                                nav.push(Screen.SettingsGroup(id))
+                            }
+                        },
+                    )
+                }
             }
 
             /*

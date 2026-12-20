@@ -96,7 +96,7 @@ fun PhoneSettingsScreen(
     // 手表版的外观分组不在这里出：手机有自己的一页（见 PhoneAppearanceScreen）
     // 账号单独一行放在最前：它是「有没有可用凭据」的入口，不该混在十几个分组里
     val groups = SettingsGroups.all.filter {
-        it != SettingsGroups.APPEARANCE && it != SettingsGroups.ACCOUNT
+        it != SettingsGroups.APPEARANCE && it != SettingsGroups.ACCOUNT && it != SettingsGroups.MODEL
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -114,7 +114,7 @@ fun PhoneSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // ---------------- 账号 ----------------
-            item { SectionTitle("账号") }
+            item { SectionTitle(if (s.isChinese) "账号与模型" else "Account & models") }
             item {
                 SettingsRow(
                     icon = Icons.Outlined.AccountCircle,
@@ -129,11 +129,10 @@ fun PhoneSettingsScreen(
             }
 
             // ---------------- 模型 ----------------
-            item { SectionTitle("模型") }
             item {
                 SettingsRow(
                     icon = Icons.Outlined.Cloud,
-                    title = "供应商与模型",
+                    title = s.providersTitle,
                     summary = settings.activeProvider?.name ?: "未配置",
                     onClick = { nav.open(Screen.Providers) },
                 )
@@ -141,42 +140,36 @@ fun PhoneSettingsScreen(
             item {
                 SettingsRow(
                     icon = Icons.Outlined.PieChart,
-                    title = "用量",
-                    summary = "Token 与花费",
+                    title = s.usageTitle,
+                    summary = s.entryUsageDesc,
                     onClick = { nav.open(Screen.Usage) },
                 )
             }
 
-            // ---------------- 设置分组 ----------------
-            item { SectionTitle("偏好") }
-            /*
-             * 外观不在这张列表里走共用分组页。
-             *
-             * `SettingsGroups.APPEARANCE` 那一页是为手表写的（界面体系 / 玻璃材质 /
-             * 屏幕形状 / 整体缩放 / 看板娘），手机主题一项都不读。留在列表里，
-             * 用户点进去会看到一屏「调了没反应」的开关 —— 所以由下面那张
-             * 「界面」卡片单独入口，走手机自己的外观页。
-             */
-            items(groups.size) { index ->
-                val id = groups[index]
-                SettingsRow(
-                    icon = groupIcon(id),
-                    title = SettingsGroups.title(id, s),
-                    summary = summaryOf(id, settings),
-                    onClick = { nav.open(Screen.SettingsGroup(id)) },
-                )
+            groups.forEach { id ->
+                SettingsGroups.heading(id, s)?.let { heading ->
+                    item(key = "header_$id") { SectionTitle(heading) }
+                }
+                item(key = id) {
+                    SettingsRow(
+                        icon = groupIcon(id),
+                        title = SettingsGroups.title(id, s),
+                        summary = summaryOf(id, settings),
+                        onClick = { nav.open(Screen.SettingsGroup(id)) },
+                    )
+                }
+                if (id == SettingsGroups.CHAT) {
+                    item {
+                        SettingsRow(
+                            icon = Icons.Outlined.Palette,
+                            title = "外观",
+                            summary = appearanceSummary(settings),
+                            onClick = { nav.open(Screen.SettingsGroup(SettingsGroups.APPEARANCE)) },
+                        )
+                    }
+                }
             }
 
-            // ---------------- 手机版独有 ----------------
-            item { SectionTitle("界面") }
-            item {
-                SettingsRow(
-                    icon = Icons.Outlined.Palette,
-                    title = "外观",
-                    summary = appearanceSummary(settings),
-                    onClick = { nav.open(Screen.SettingsGroup(SettingsGroups.APPEARANCE)) },
-                )
-            }
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -198,7 +191,7 @@ fun PhoneSettingsScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "手表用圆屏界面，手机用底部导航界面。切换会立刻重排整个界面。",
+                            text = "切换后立即应用对应布局。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -223,7 +216,7 @@ fun PhoneSettingsScreen(
             }
 
             // ---------------- 其他 ----------------
-            item { SectionTitle("其他") }
+            item { SectionTitle(if (s.isChinese) "帮助与关于" else "Help & about") }
             item {
                 SettingsRow(
                     icon = Icons.Outlined.Info,
