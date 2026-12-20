@@ -106,6 +106,8 @@ fun ToolCallCard(
     val clipboard = LocalClipboardManager.current
     var expanded by remember { mutableStateOf(false) }
     val tint = toolStatusColor(call.status)
+    val cloudProgress = call.status == ToolStatus.RUNNING && call.startedAt > 0 &&
+        (call.name == "cloud_build" || call.name == "cloud_job")
     val m3e = com.dshwatch.ui.theme.isM3eUi
     /*
      * 工具卡片的圆角与底色跟着界面体系走。
@@ -172,7 +174,7 @@ fun ToolCallCard(
                 Spacer(Modifier.width(4.dp))
             }
             Text(
-                text = toolStatusLabel(call.status),
+                text = if (cloudProgress) call.summary.substringBefore(" · ") else toolStatusLabel(call.status),
                 style = MaterialTheme.typography.labelSmall,
                 color = tint,
             )
@@ -191,7 +193,7 @@ fun ToolCallCard(
         }
 
         // 云端构建要几分钟，卡片上先把预期写清楚 —— 否则用户只会看到"一直在跑"
-        if (call.name == "cloud_build") {
+        if (call.name == "cloud_build" && call.status == ToolStatus.RUNNING && !cloudProgress) {
             Text(
                 text = s.cloudBuildEta,
                 style = MaterialTheme.typography.labelSmall,
@@ -206,7 +208,7 @@ fun ToolCallCard(
         if (call.summary.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
             Text(
-                text = call.summary,
+                text = if (cloudProgress) call.summary.substringAfter(" · ") else call.summary,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

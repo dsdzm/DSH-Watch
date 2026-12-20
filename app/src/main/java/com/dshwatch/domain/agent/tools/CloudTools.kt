@@ -55,6 +55,31 @@ object CloudTools {
         formatRun(record) + "\nhttps://github.com/${record.repo}/actions/runs/${record.runId}\n尚未确认结束，已停止等待。请报告编号，勿重复提交或轮询。",
         cloudPending = true)
 
+    private suspend fun monitor(api: GitHubApi, repo: String, initial: CloudRunRecord,
+                                timeoutSec: Int, ctx: ToolContext): CloudRunRecord {
+        var previous: CloudRunRecord? = null
+        var polls = 0
+        suspend fun publish(run: CloudRunRecord, errors: Int) {
+            val phase = when {
+                errors > 0 -> "网络重试中"
+                run.settled -> if (run.conclusion == "success") "云端成功" else "云端已结束"
+                run.status == "in_progress" -> "云端运行中"
+                run.status == "waiting" -> "等待审批"
+                else -> "排队中"
+            }
+            ctx.reportProgress("$phase · #${run.runId} · 已查询 $polls 次")
+            if (previous != run) {
+                ctx.cloudRuns?.put(ctx.sessionDir, run)
+                previous = run
+            }
+        }
+        publish(initial, 0)
+        return awaitCloudRun(initial, timeoutSec, { run, errors ->
+            polls++
+            publish(run, errors)
+        }) { api.getRun(repo, initial.runId) }
+    }
+
     object CloudBuildTool : AgentTool {
         override val name = "cloud_build"
         override val description =
@@ -219,12 +244,12 @@ object CloudTools {
                     return ToolResult(false, locateFailedMessage(api, repo, workflow, baselineId), cloudPending = true)
                 }
 
-                ctx.cloudRuns?.put(ctx.sessionDir, located)
+                if (!wait && !located.settled) {
+                    ctx.cloudRuns?.put(ctx.sessionDir, located)
+                    return pending(located)
+                }
 
-                if (!wait && !located.settled) return pending(located)
-
-                val record = awaitCloudRun(located, timeoutSec) { api.getRun(repo, located.runId) }
-                ctx.cloudRuns?.put(ctx.sessionDir, record)
+                val record = monitor(api, repo, located, timeoutSec, ctx)
 
                 if (!record.settled) {
                     return pending(record)
@@ -250,7 +275,7 @@ object CloudTools {
                     val result = collectArtifacts(api, repo, record, ctx, primaryOnly = true)
                     if (result != null) {
                         text.append('\n').append(result.first).append('\n')
-                        artifactPath = result.second
+                        artifactPath = result.second ?: return ToolResult.fail("$text\n仅需重试 cloud_job(action=artifacts, run_id=${record.runId})，不要重新构建。")
                     } else if (record.conclusion == "success") {
                         // "跑成功了但什么都没有"是最容易让人懵的状态：
                         // 用户看到绿勾，却在工作空间里找不到任何文件。
@@ -344,10 +369,10 @@ object CloudTools {
                 when (action) {
                     "status", "wait" -> {
                         val initial = api.getRun(repo, runId)
-                        val record = if (action == "status") initial else awaitCloudRun(initial, settings.cloudPollTimeoutSec.coerceIn(30, 3600)) {
-                            api.getRun(repo, runId)
-                        }
-                        ctx.cloudRuns?.put(ctx.sessionDir, record)
+                        val record = if (action == "status") {
+                            ctx.cloudRuns?.put(ctx.sessionDir, initial)
+                            initial
+                        } else monitor(api, repo, initial, settings.cloudPollTimeoutSec.coerceIn(30, 3600), ctx)
                         if (!record.settled) return pending(record)
                         if (action == "wait" && record.conclusion != "success") {
                             return ToolResult.fail(formatRun(record) + "\n" + latestJobLogTail(api, repo, runId, 80).orEmpty())
@@ -374,6 +399,8 @@ object CloudTools {
                         val result = collectArtifacts(api, repo, record, ctx)
                         if (result == null) {
                             ToolResult.fail("这次运行没有可下载的产物（可能失败了、或者模板没有上传产物）。")
+                        } else if (result.second == null) {
+                            ToolResult.fail(result.first)
                         } else {
                             ToolResult.ok(result.first, result.second.orEmpty())
                         }
@@ -496,7 +523,13 @@ object CloudTools {
         ctx: ToolContext,
         primaryOnly: Boolean = false,
     ): Pair<String, String?>? {
-        val artifacts = api.listArtifacts(repo, record.runId).filterNot { primaryOnly && it.name == "gradle-profile" }
+        val state = if (record.conclusion == "success") "云端成功" else "云端已结束"
+        ctx.reportProgress("$state · 正在获取产物 #${record.runId}")
+        val artifacts = try {
+            api.listArtifacts(repo, record.runId).filterNot { primaryOnly && it.name == "gradle-profile" }
+        } catch (e: java.io.IOException) {
+            return "获取产物失败（${e.message}）" to null
+        }
         if (artifacts.isEmpty()) return null
 
         val sessionDir = File(ctx.workspace.rootDir(), ctx.sessionDir)
@@ -516,8 +549,13 @@ object CloudTools {
                 val outDir = File(baseDir, artifact.name)
                 val files = try {
                     require(outDir.canonicalFile.parentFile == baseDir.canonicalFile)
-                    api.downloadArtifact(repo, artifact.id, zip)
-                    unzip(zip, outDir)
+                    ctx.reportProgress("$state · 正在下载 ${artifact.name}")
+                    api.downloadArtifact(repo, artifact.id, zip) { done, total ->
+                        val size = if (total > 0) "${done * 100 / total}%" else humanSize(done)
+                        ctx.reportProgress("$state · 下载 $size · ${artifact.name}")
+                    }
+                    ctx.reportProgress("$state · 正在解压 ${artifact.name}")
+                    unzip(zip, outDir).also { require(it.isNotEmpty()) { "压缩包无有效文件" } }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

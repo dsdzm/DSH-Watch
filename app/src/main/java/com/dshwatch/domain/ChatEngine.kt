@@ -2777,9 +2777,25 @@ class ChatEngine(
             currentCoroutineContext().ensureActive()
             runCatching { onToolStarted?.invoke(summary.ifBlank { tool.name }) }
             val startedAt = System.currentTimeMillis()
-            val result = runCatching { task.timed { tool.execute(args, toolCtx) } }
+            val callContext = toolCtx.withSession(sessionDir) { progress ->
+                currentCoroutineContext().ensureActive()
+                updateToolCall(messageId, call.copy(status = ToolStatus.RUNNING, summary = progress,
+                    startedAt = startedAt, elapsedMs = System.currentTimeMillis() - startedAt), save = false)
+            }
+            val result = runCatching { task.timed { tool.execute(args, callContext) } }
                 .getOrElse { t ->
-                    if (t is CancellationException || t is BudgetReached) throw t
+                    if (t is CancellationException || t is BudgetReached) {
+                        kotlinx.coroutines.withContext(NonCancellable) {
+                            val unfinished = _messages.value.firstOrNull { it.id == messageId }
+                                ?.toolCalls.orEmpty().filterNot { it.isSettled }
+                            for (item in unfinished) {
+                                updateToolCall(messageId, item.copy(status = ToolStatus.SKIPPED,
+                                    summary = if (item.id == call.id) summary else item.summary,
+                                    result = if (item.id == call.id) "本地等待已中断，请先核实结果。${item.summary}" else "未执行"))
+                            }
+                        }
+                        throw t
+                    }
                     Logx.e(TAG, "工具 ${tool.name} 执行异常", t)
                     ToolResult.fail("执行异常：${t.javaClass.simpleName}: ${t.message}")
                 }
@@ -2873,7 +2889,7 @@ class ChatEngine(
     }
 
     /** 把某条助手消息里的工具记录替换成最新状态，并落盘 */
-    private suspend fun updateToolCall(messageId: String, record: ToolCallRecord) {
+    private suspend fun updateToolCall(messageId: String, record: ToolCallRecord, save: Boolean = true) {
         ioMutex.withLock {
             val list = _messages.value
             val idx = list.indexOfFirst { it.id == messageId }
@@ -2884,6 +2900,7 @@ class ChatEngine(
             if (pos >= 0) calls[pos] = record else calls.add(record)
             val updated = list.toMutableList().also { it[idx] = message.copy(toolCalls = calls) }
             _messages.value = updated
+            if (!save) return@withLock
             _conversation.value?.let { conv ->
                 if (idx == updated.lastIndex) store.saveToolTail(conv.id, updated[idx]) else persist(conv, updated)
             }

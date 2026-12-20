@@ -1762,6 +1762,8 @@ internal fun AgentWorkBlock(
 
     // 折叠态的一行状态：跑的时候说「正在做什么」，跑完了说「几步 · 成没成」
     val statusLine = when {
+        running?.status == ToolStatus.RUNNING && running.startedAt > 0 &&
+            (running.name == "cloud_build" || running.name == "cloud_job") -> running.summary
         isStreaming && running != null -> buildString {
             append(s.workflowNow)
             append("：")

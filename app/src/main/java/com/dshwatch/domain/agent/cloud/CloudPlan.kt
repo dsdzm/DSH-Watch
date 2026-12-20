@@ -41,6 +41,7 @@ internal data class CloudPlan(val workflow: String, val inputs: Map<String, Stri
 internal suspend fun awaitCloudRun(
     initial: CloudRunRecord,
     timeoutSec: Int,
+    onPoll: suspend (CloudRunRecord, Int) -> Unit = { _, _ -> },
     fetch: suspend () -> CloudRunRecord,
 ): CloudRunRecord {
     var last = initial
@@ -52,15 +53,16 @@ internal suspend fun awaitCloudRun(
             try {
                 val next = fetch()
                 require(next.runId == initial.runId) { "运行编号不一致" }
-                interval = if (next.status != last.status) 15_000L else (interval * 2).coerceAtMost(60_000L)
+                interval = 10_000L
                 errors = 0
                 last = next
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
                 if (e is GitHubException && e.code in 400..499 || ++errors >= 3) break
-                interval = 60_000L
+                interval = 15_000L
             }
+            onPoll(last, errors)
         }
     }
     return last

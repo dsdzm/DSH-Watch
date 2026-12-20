@@ -2,6 +2,10 @@ package com.dshwatch.domain.agent.cloud
 
 import com.dshwatch.net.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -69,7 +73,31 @@ data class JobInfo(
  * 这样"匹配刚触发的那个 run""取日志尾部"这类容易出错的地方能在 JVM 里用固定样本测住 ——
  * 它们恰恰是云端功能最容易悄悄失效的地方。
  */
-class GitHubApi(private val tokenProvider: () -> String?) {
+class GitHubApi internal constructor(private val endpoint: String, private val tokenProvider: () -> String?) {
+    constructor(tokenProvider: () -> String?) : this(API, tokenProvider)
+
+    private val downloads by lazy {
+        Http.client.newBuilder().readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.MINUTES).build()
+    }
+
+    // 取消等待时关闭底层 socket，避免阻塞式 read 拖住整个协程。
+    private suspend fun <T> okhttp3.Call.consume(block: suspend (okhttp3.Response) -> T): T = coroutineScope {
+        val worker = async(Dispatchers.IO) {
+            try {
+                execute().use { block(it) }
+            } catch (e: IOException) {
+                // 主动关闭连接也会抛 IOException，保留原来的超时或取消原因。
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
+        }
+        try {
+            worker.await()
+        } finally {
+            if (!worker.isCompleted) this@consume.cancel()
+        }
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -280,20 +308,39 @@ class GitHubApi(private val tokenProvider: () -> String?) {
      * 所以拿到就立刻写盘，绝不缓存 URL。
      * OkHttp 默认跟随重定向，跨主机时会自动去掉 Authorization（正确：blob 地址自带签名）。
      */
-    suspend fun downloadArtifact(repo: String, artifactId: Long, dest: File): Long =
-        withContext(Dispatchers.IO) {
-            // 产物可能几十 MB，给一个更宽松的读超时；派生 client 共享连接池，不算新建客户端
-            val client = Http.client.newBuilder()
-                .readTimeout(300, TimeUnit.SECONDS)
-                .build()
-            client.newCall(request("GET", "/repos/$repo/actions/artifacts/$artifactId/zip").build())
-                .execute().use { resp ->
-                    if (!resp.isSuccessful) throw httpError(resp.code, "下载产物失败", CloudErrors.Scope.RUN)
-                    dest.parentFile?.mkdirs()
-                    dest.outputStream().use { out -> resp.body?.byteStream()?.copyTo(out) }
-                    dest.length()
+    suspend fun downloadArtifact(
+        repo: String, artifactId: Long, dest: File,
+        progress: suspend (Long, Long) -> Unit = { _, _ -> },
+    ): Long = withContext(Dispatchers.IO) {
+        val request = request("GET", "/repos/$repo/actions/artifacts/$artifactId/zip").build()
+        downloads.newCall(request).consume { resp ->
+            if (!resp.isSuccessful) throw httpError(resp.code, "下载产物失败", CloudErrors.Scope.RUN)
+            val body = resp.body ?: throw IOException("下载响应为空")
+            val total = body.contentLength()
+            var done = 0L
+            var lastReport = System.nanoTime()
+            dest.parentFile?.mkdirs()
+            dest.outputStream().buffered().use { out ->
+                val input = body.byteStream()
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    out.write(buffer, 0, count)
+                    done += count
+                    val now = System.nanoTime()
+                    if (now - lastReport >= 500_000_000L) {
+                        progress(done, total)
+                        lastReport = now
+                    }
                 }
+            }
+            if (done == 0L || (total >= 0 && done != total)) throw IOException("产物下载不完整")
+            progress(done, total)
+            done
         }
+    }
 
     // ------------------------------------------------------------------
     // 写入
@@ -332,7 +379,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         null
     }
 
-    private fun dispatchOnce(
+    private suspend fun dispatchOnce(
         slug: String,
         name: String,
         ref: String,
@@ -413,7 +460,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     private fun request(method: String, path: String): Request.Builder {
         val token = tokenProvider().orEmpty()
         val builder = Request.Builder()
-            .url(API + path)
+            .url(endpoint + path)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
         if (token.isNotBlank()) builder.header("Authorization", "Bearer $token")
@@ -421,17 +468,17 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         return builder
     }
 
-    private fun call(
+    private suspend fun call(
         builder: Request.Builder,
         allowFailure: Boolean = false,
         scope: CloudErrors.Scope = CloudErrors.Scope.REPO,
     ): Resp {
-        Http.client.newCall(builder.build()).execute().use { resp ->
+        return Http.brief.newCall(builder.build()).consume { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful && !allowFailure) {
                 throw httpError(resp.code, body, scope, resp.headers)
             }
-            return Resp(resp.code, body, resp.headers)
+            Resp(resp.code, body, resp.headers)
         }
     }
 

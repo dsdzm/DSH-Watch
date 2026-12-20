@@ -143,6 +143,7 @@ class ToolContext(
      */
     val apiKeyOf: (String) -> String = { "" },
     val deepSeekToken: () -> String = { "" },
+    val reportProgress: suspend (String) -> Unit = {},
 ) {
     fun requireContext(): Context =
         appContext ?: error("该工具需要 Android Context，当前运行环境没有提供")
@@ -154,7 +155,7 @@ class ToolContext(
      * 换一个会话目录的副本。
      * ToolRegistry 是应用级单例，而会话目录是执行时才确定的，所以每次执行都要换一副「眼镜」。
      */
-    fun withSession(dir: String): ToolContext = ToolContext(
+    fun withSession(dir: String, progress: suspend (String) -> Unit = reportProgress): ToolContext = ToolContext(
         appContext = appContext,
         workspace = workspace,
         usage = usage,
@@ -175,6 +176,7 @@ class ToolContext(
         biliCookie = biliCookie,
         apiKeyOf = apiKeyOf,
         deepSeekToken = deepSeekToken,
+        reportProgress = progress,
     )
 
     /** 模型给的路径 → 工作空间内的全局相对路径（落在本会话目录之下）。null = 路径非法 */

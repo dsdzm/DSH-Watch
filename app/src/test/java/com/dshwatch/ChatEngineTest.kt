@@ -783,6 +783,50 @@ class ChatEngineTest {
     }
 
     @Test
+    fun `live tool progress is replaced by the final artifact`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val cloud = object : AgentTool by EchoTool() {
+            override val name = "cloud_job"
+            override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+                ctx.reportProgress("云端成功 · 下载 50%")
+                gate.await()
+                return ToolResult.ok("已下载", "artifacts/test.apk")
+            }
+        }
+        val backend = ScriptedBackend(listOf(toolCallScript(name = "cloud_job"), listOf(ChatEvent.Text("完成"), ChatEvent.Completed)))
+        val (engine, _) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL), backend, tools = listOf(cloud))
+        engine.send("下载")
+        runCurrent()
+        engine.resolveApproval(ApprovalDecision.ALLOW_ONCE)
+        runCurrent()
+        assertThat(engine.messages.value[1].toolCalls.single().summary).contains("50%")
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val call = engine.messages.value[1].toolCalls.single()
+        assertThat(call.status).isEqualTo(ToolStatus.SUCCESS)
+        assertThat(call.artifact).isEqualTo("artifacts/test.apk")
+        assertThat(call.summary).doesNotContain("50%")
+    }
+
+    @Test
+    fun `time budget clears running card while preserving the last progress`() = runTest {
+        val slow = object : AgentTool by EchoTool() {
+            override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+                ctx.reportProgress("云端运行中 · #42")
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL),
+            ScriptedBackend(listOf(toolCallScript())), tools = listOf(slow))
+        store.tasks.configure(com.dshwatch.domain.agent.TaskBudget(minutes = 1))
+        engine.send("等待")
+        advanceUntilIdle()
+        val call = engine.messages.value[1].toolCalls.single()
+        assertThat(call.status).isEqualTo(ToolStatus.SKIPPED)
+        assertThat(call.result).contains("#42")
+    }
+
+    @Test
     fun `unfinished cloud job prevents repeated approval and polling this turn`() = runTest {
         var calls = 0
         val cloud = object : AgentTool by EchoTool() {

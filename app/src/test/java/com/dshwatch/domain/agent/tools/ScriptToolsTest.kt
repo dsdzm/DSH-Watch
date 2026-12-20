@@ -404,6 +404,42 @@ class CloudToolsTest {
     }
 
     @Test
+    fun `completed run downloads through redirect and failed retry keeps the apk`() = kotlinx.coroutines.runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            fun body(value: String) = okhttp3.mockwebserver.MockResponse().setBody(value)
+            val run = body("""{"id":42,"status":"completed","conclusion":"success","repository":{"full_name":"o/r"}}""")
+            val list = body("""{"artifacts":[{"id":9,"name":"debug","size_in_bytes":120,"expired":false}]}""")
+            val zip = okio.Buffer()
+            java.util.zip.ZipOutputStream(zip.outputStream()).use {
+                it.putNextEntry(java.util.zip.ZipEntry("test.apk"))
+                it.write("test".toByteArray())
+            }
+            server.enqueue(run)
+            server.enqueue(list)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(302).setHeader("Location", server.url("/blob")))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(zip))
+            server.enqueue(list)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503))
+            val events = mutableListOf<String>()
+            val ctx = ToolContext(null, WorkspaceStore(tmp.newFolder("ws")),
+                UsageRepository(tmp.newFolder("usage"), kotlinx.serialization.json.Json), { testProfile() },
+                settings = { AppSettings(cloudBuildEnabled = true, cloudRepo = "o/r") },
+                cloudRuns = com.dshwatch.domain.agent.cloud.CloudRunStore(tmp.newFolder("runs")),
+                github = com.dshwatch.domain.agent.cloud.GitHubApi(server.url("/").toString().trimEnd('/')) { null },
+                reportProgress = { events.add(it) })
+            val args = buildJsonObject { put("action", "artifacts"); put("run_id", "42") }
+            val first = CloudTools.CloudJobTool.execute(args, ctx)
+            assertThat(first.artifact).isEqualTo("artifacts/debug/test.apk")
+            assertThat(events.any { "下载 100%" in it }).isTrue()
+            assertThat(events.last()).contains("解压")
+            val retry = CloudTools.CloudJobTool.execute(args, ctx)
+            assertThat(retry.ok).isFalse()
+            assertThat(retry.content).contains("下载失败")
+            assertThat(java.io.File(ctx.workspace.rootDir(), first.artifact).readText()).isEqualTo("test")
+        }
+    }
+
+    @Test
     fun `cloud_job rejects an unknown action`() = runTest {
         val result = CloudTools.CloudJobTool.execute(
             buildJsonObject { put("action", "explode") },
