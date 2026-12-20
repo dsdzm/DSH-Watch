@@ -25,8 +25,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.PieChart
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -78,7 +77,8 @@ import com.dshwatch.ui.m3e.M3eDialog
 import com.dshwatch.ui.m3e.M3eDialogAction
 import com.dshwatch.ui.m3e.M3eDialogRow
 import com.dshwatch.ui.m3e.M3eEmptyState
-import com.dshwatch.ui.m3e.M3eFab
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.Icon
 import com.dshwatch.ui.m3e.M3eIconTap
 import com.dshwatch.ui.m3e.M3eList
 import com.dshwatch.ui.m3e.M3eScaffold
@@ -92,7 +92,6 @@ import com.dshwatch.ui.screens.chat.groupMessages
 import com.dshwatch.ui.screens.chat.openScreen
 import com.dshwatch.ui.screens.chat.rememberTokensPerSecond
 import com.dshwatch.ui.screens.scene.ScenePickerDialog
-import com.dshwatch.ui.screens.scene.sceneIcon
 import com.dshwatch.ui.theme.isM3eUi
 import com.dshwatch.util.Fmt
 import com.dshwatch.util.findActivity
@@ -204,87 +203,67 @@ fun M3eChatScreen(
         messages.any { msg -> msg.toolCalls.any { it.name == "build_project" && it.status == com.dshwatch.domain.model.ToolStatus.SUCCESS } }
     }
 
+    var showActions by remember { mutableStateOf(false) }
+    val more = if (s.isChinese) "更多操作" else "More actions"
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val round = com.dshwatch.ui.theme.LocalDeviceProfile.current.isRound
+    val size = chatActionSize(config.screenWidthDp, round).dp
+    val chatPadding = PaddingValues(
+        horizontal = if (round) 8.dp else 6.dp,
+        vertical = 0.dp,
+    )
     M3eScaffold(
-        // 空会话不显示标题：空态自己已经说了「开始一段 vibe coding」，
-        // 再加一行「新对话」是同义重复，而手表一屏只有 200dp 的内容高度。
-        title = if (messages.isEmpty()) "" else conversation?.displayTitle ?: s.appName,
+        // 标题放在操作菜单里，短屏上给对话多留一行。
+        title = "",
         stackedBar = true,
         onBack = null,
-        // 列表 state 交给骨架：时间文字随上滑淡出、右侧指示器跟着走
         listState = listState,
         actions = {
-            val dense = LocalDeviceRound()
-            val diameter = if (dense) 36.dp else 44.dp
-            val iconSize = if (dense) 24.dp else 26.dp
-            val tap: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit) -> Unit =
-                { icon, desc, onClick ->
-                    M3eIconTap(
-                        icon = icon,
-                        contentDescription = desc,
-                        onClick = onClick,
-                        diameter = diameter,
-                        iconSize = iconSize,
-                    )
-                }
-            tap(Icons.Outlined.History, s.navSessions) { nav.push(Screen.Sessions) }
-            if (codingScene) {
-                tap(Icons.Outlined.Add, s.newChat) {
-                    scope.launch { engine.newConversation(settings, scene = Scenes.CODING) }
-                }
-                tap(sceneIcon(settings.useScene), "切换模式") { showScenePicker = true }
-            }
-            tap(Icons.Outlined.PieChart, s.ctxTitle) { showContext = true }
-            tap(Icons.Outlined.Settings, s.navSettings) { nav.push(Screen.Settings) }
+            M3eIconTap(Icons.Outlined.History, s.navSessions, diameter = size, iconSize = 22.dp,
+                onClick = { nav.push(Screen.Sessions) })
+            androidx.wear.compose.material3.FilledTonalIconButton(
+                modifier = Modifier.size(size),
+                onClick = { scope.launch { engine.newConversation(settings, scene = Scenes.CODING) } },
+            ) { Icon(Icons.Outlined.Add, s.newChat) }
+            M3eIconTap(Icons.Filled.MoreHoriz, more, diameter = size, iconSize = 22.dp,
+                onClick = { showActions = true })
         },
         bottomOverlay = true,
+        bottomInset = 0.dp,
         horizontalInset = 0.dp,
         bottom = {
-            /*
-             * 底部只有一颗按钮，语义随状态变。
-             *
-             * 生成中变成「停止」而不是「输入」：这一屏上用户最可能要做的
-             * 就是叫停 —— 尤其在表上等了几十秒之后。保持同一位置，
-             * 拇指已经在那儿了。
-             */
-            if (streaming) {
-                M3eFab(
-                    icon = Icons.Filled.Stop,
-                    contentDescription = s.stop,
-                    danger = true,
-                    onClick = { engine.stop() },
-                )
-            } else {
-                M3eFab(
-                    icon = Icons.Outlined.Keyboard,
-                    contentDescription = s.inputHint,
-                    onClick = { nav.push(Screen.Input()) },
-                )
+            // 常驻操作不随列表滚走。只用图标，避免大字体在圆弧内截断。
+            EdgeButton(
+                onClick = {
+                    when {
+                        streaming -> engine.stop()
+                        provider == null -> nav.push(Screen.Providers)
+                        else -> nav.push(Screen.Input())
+                    }
+                },
+                colors = if (streaming) androidx.wear.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = W3.colorScheme.errorContainer,
+                    contentColor = W3.colorScheme.onErrorContainer,
+                ) else androidx.wear.compose.material3.ButtonDefaults.buttonColors(),
+            ) {
+                when {
+                    streaming -> Icon(Icons.Filled.Stop, s.stop)
+                    provider == null -> Icon(Icons.Filled.Add, s.addProvider)
+                    else -> Icon(Icons.Outlined.Keyboard, s.inputHint)
+                }
             }
         },
     ) {
         if (provider == null) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "还没有配置供应商",
-                    style = W3.typography.titleSmall,
-                    color = W3.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(10.dp))
-                M3eFab(
-                    icon = Icons.Filled.Add,
-                    contentDescription = s.addProvider,
-                    onClick = { nav.push(Screen.Providers) },
-                )
+            M3eList(state = listState, modifier = Modifier.weight(1f), contentPadding = chatPadding) {
+                item { M3eEmptyState(title = s.addProvider, hint = s.entryProviderUnset) }
+                item { Spacer(Modifier.height(60.dp)) }
             }
             return@M3eScaffold
         }
 
         if (messages.isEmpty()) {
-            M3eList(state = listState, modifier = Modifier.weight(1f)) {
+            M3eList(state = listState, modifier = Modifier.weight(1f), contentPadding = chatPadding) {
                 item(key = "__empty__") {
                     M3eEmptyState(
                         title = if (codingScene) s.chatEmptyTitle else s.roleplayEmptyTitle,
@@ -304,6 +283,7 @@ fun M3eChatScreen(
                         )
                     }
                 }
+                item { Spacer(Modifier.height(60.dp)) }
             }
             return@M3eScaffold
         }
@@ -312,7 +292,8 @@ fun M3eChatScreen(
             M3eList(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 28.dp),
+                contentPadding = chatPadding,
+                transform = false,
             ) {
                 /*
                  * 顶部信息条：模型与 Agent 两张 Chip。
@@ -322,26 +303,19 @@ fun M3eChatScreen(
                  */
                 item(key = "__info__") {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        val model = conversation?.model.orEmpty().ifBlank { provider.defaultModel }
+                        M3eChip(
+                            text = model.ifBlank { provider.name },
+                            selected = true,
+                            onClick = { showModelPicker = true },
+                        )
+                        if (codingScene) {
+                            Spacer(Modifier.height(4.dp))
                             M3eChip(
-                                text = provider.let { p ->
-                                    val model = conversation?.model?.ifBlank { p.defaultModel }.orEmpty()
-                                    if (model.isBlank()) p.name else model
-                                },
-                                selected = true,
-                                onClick = { showModelPicker = true },
+                                text = settings.agentMode.label,
+                                selected = settings.agentMode != AgentMode.OFF,
+                                onClick = { showAgentDialog = true },
                             )
-                            if (codingScene) {
-                                M3eChip(
-                                    text = settings.agentMode.label,
-                                    selected = settings.agentMode != AgentMode.OFF,
-                                    onClick = { showAgentDialog = true },
-                                )
-                            }
                         }
                         if (streaming) {
                             Text(
@@ -403,12 +377,40 @@ fun M3eChatScreen(
                     )
                 }
 
-                item(key = "__tail__") { Spacer(Modifier.height(56.dp)) }
+                item(key = "__tail__") { Spacer(Modifier.height(60.dp)) }
             }
         }
     }
 
     // ---------------- 弹窗 ----------------
+
+    if (showActions) {
+        M3eDialog(
+            title = conversation?.displayTitle?.take(28)?.ifBlank { more } ?: more,
+            onDismissRequest = { showActions = false },
+            content = {
+                M3eDialogRow(if (s.isChinese) "切换模式" else "Switch mode") {
+                    showActions = false
+                    showScenePicker = true
+                }
+                if (provider != null) {
+                    M3eDialogRow(s.switchModel) {
+                        showActions = false
+                        showModelPicker = true
+                    }
+                }
+                M3eDialogRow(s.ctxTitle) {
+                    showActions = false
+                    showContext = true
+                }
+                M3eDialogRow(s.navSettings) {
+                    showActions = false
+                    nav.push(Screen.Settings)
+                }
+            },
+            buttons = { M3eDialogButton(s.close) { showActions = false } },
+        )
+    }
 
     editing?.let { target ->
         M3eEditPromptDialog(
@@ -725,7 +727,12 @@ private fun M3eMessageCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(
+                topStart = if (isUser) 24.dp else 10.dp,
+                topEnd = if (isUser) 10.dp else 24.dp,
+                bottomStart = 24.dp,
+                bottomEnd = 24.dp,
+            ))
             .background(
                 if (isUser) W3.colorScheme.primaryContainer else W3.colorScheme.surfaceContainerHigh
             )
@@ -735,7 +742,7 @@ private fun M3eMessageCard(
             Text(
                 text = label,
                 style = W3.typography.labelSmall,
-                color = W3.colorScheme.onSurfaceVariant,
+                color = if (isUser) W3.colorScheme.onPrimaryContainer else W3.colorScheme.primary,
             )
             if (stepIndex > 0) {
                 Spacer(Modifier.width(4.dp))
@@ -902,15 +909,12 @@ private fun BannerStrip(text: String, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * 当前屏幕是不是圆屏。
- *
- * 五颗动作在圆屏上超过弦宽，要降到 36dp；方屏一直是 44dp。
- * 这里单独取一次而不是各页各自判断，避免同一排图标在不同页面尺寸不一。
- */
-@Composable
-private fun LocalDeviceRound(): Boolean =
-    com.dshwatch.ui.theme.LocalDeviceProfile.current.isRound
+// 按时间文字下方的最窄弦宽分配三个动作，预留像素取整余量。
+internal fun chatActionSize(widthDp: Int, round: Boolean): Int {
+    val top = 32f
+    val available = if (round) 2 * kotlin.math.sqrt(top * (widthDp - top).coerceAtLeast(0f)) - 2 else widthDp.toFloat()
+    return (available / 3).toInt().coerceIn(40, 48)
+}
 
 /** 对话框底部的取消，统一 48dp 高度 */
 @Composable

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -39,10 +40,8 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -123,7 +122,6 @@ import com.dshwatch.ui.markdown.MarkdownText
 import com.dshwatch.ui.nav.Screen
 import com.dshwatch.ui.nav.WatchNavigator
 import com.dshwatch.ui.screens.scene.ScenePickerDialog
-import com.dshwatch.ui.screens.scene.sceneIcon
 import com.dshwatch.ui.components.cornerSafe
 import com.dshwatch.ui.theme.LocalDeviceProfile
 import com.dshwatch.ui.theme.LocalPerf
@@ -193,6 +191,8 @@ fun ChatScreen(
     var pendingDelete by remember { mutableStateOf<ChatMessage?>(null) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showAgentDialog by remember { mutableStateOf(false) }
+    var showActions by remember { mutableStateOf(false) }
+    val moreActions = if (s.isChinese) "更多操作" else "More actions"
     var showScenePicker by remember { mutableStateOf(false) }
     var showContext by remember { mutableStateOf(false) }
 
@@ -325,19 +325,6 @@ fun ChatScreen(
          */
         stackedBar = m3e,
         actions = {
-            /*
-             * 顶栏最多五颗：历史 / 新建 / 切换模式 / 上下文 / 设置。
-             *
-             * 经典界面：圆屏用 32dp 的 CircleIconTap，方屏用 44dp 的 IconTap ——
-             * 圆屏顶栏那一行的可用弦宽只有约 170dp，四颗 40dp 会把标题挤没。
-             *
-             * M3E 界面：两者都分派到 M3eIconTap（44dp 命中区 + 26dp 图标），
-             * 而 M3E 的顶栏是 stackedBar —— 图标独占一行居中，标题在它下面。
-             * 五颗时 5×44=220dp 已经超过圆屏那一行的弦宽（约 189dp），
-             * 两端的图标会被圆周切掉，所以此时自动降一档到 36dp / 24dp。
-             */
-            val actionCount = if (codingScene) 5 else 4
-            val denseBar = m3e && round && actionCount >= 5
             val tap: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit) -> Unit =
                 { icon, desc, onClick ->
                     when {
@@ -345,8 +332,8 @@ fun ChatScreen(
                             icon = icon,
                             contentDescription = desc,
                             onClick = onClick,
-                            diameter = if (denseBar) 36.dp else 44.dp,
-                            iconSize = if (denseBar) 24.dp else 26.dp,
+                            diameter = 44.dp,
+                            iconSize = 24.dp,
                         )
                         round -> CircleIconTap(icon = icon, contentDescription = desc, onClick = onClick)
                         else -> IconTap(icon = icon, contentDescription = desc, onClick = onClick)
@@ -359,17 +346,8 @@ fun ChatScreen(
                     // 但会话一旦被标成 tavern 再回来新建，就得靠这个字段把场景掰回来。
                     scope.launch { engine.newConversation(settings, scene = Scenes.CODING) }
                 }
-                tap(sceneIcon(settings.useScene), "切换模式") { showScenePicker = true }
             }
-            /*
-             * 上下文用量：放在设置前面。
-             *
-             * 原来这块只在「设置 → 模型 → 用量」里，用户的原话是「我在设置里
-             * 没有找到你所说的具体用量」—— 要看「这一轮为什么贵」的人正看着对话，
-             * 不该先跳去设置翻二级页。入口要长在事情发生的地方。
-             */
-            tap(Icons.Outlined.PieChart, s.ctxTitle) { showContext = true }
-            tap(Icons.Outlined.Settings, s.navSettings) { nav.push(Screen.Settings) }
+            tap(Icons.Filled.MoreHoriz, moreActions) { showActions = true }
         },
         /*
          * 底栏是浮层。
@@ -785,6 +763,30 @@ fun ChatScreen(
                 scope.launch { engine.overrideModel(model) }
             },
             onDismiss = { showModelPicker = false },
+        )
+    }
+
+    if (showActions) {
+        GlassDialog(
+            title = moreActions,
+            onDismissRequest = { showActions = false },
+            content = {
+                if (codingScene) {
+                    GlassDialogRow(if (s.isChinese) "切换模式" else "Switch mode") {
+                        showActions = false
+                        showScenePicker = true
+                    }
+                }
+                GlassDialogRow(s.ctxTitle) {
+                    showActions = false
+                    showContext = true
+                }
+                GlassDialogRow(s.navSettings) {
+                    showActions = false
+                    nav.push(Screen.Settings)
+                }
+            },
+            buttons = { GlassDialogButton(s.close, onClick = { showActions = false }) },
         )
     }
 

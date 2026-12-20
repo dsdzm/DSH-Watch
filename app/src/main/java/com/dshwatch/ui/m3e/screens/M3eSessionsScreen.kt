@@ -566,8 +566,8 @@ private fun SessionCard(
              * 「点了会跳菜单」的误触区。
              */
             if (!selecting) {
-                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onMore, modifier = Modifier.size(32.dp)) {
+                Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = onMore, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
                             contentDescription = s.more,

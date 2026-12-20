@@ -75,28 +75,32 @@ fun M3eCardRow(
     trailing: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val compact = config.screenWidthDp < 200 || config.fontScale > 1.15f
     val body: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                // 24dp 是 Wear 列表项里图标的标准尺寸，20dp 会显得比文字轻
-                modifier = Modifier.size(24.dp),
-                tint = W3.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier.size(if (compact) 32.dp else 38.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(W3.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 18.dp else 22.dp),
+                    tint = W3.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = M3.typography.bodyMedium,
+                    style = W3.typography.labelMedium,
                     color = W3.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        style = M3.typography.labelSmall,
+                        style = W3.typography.bodySmall,
                         color = W3.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -104,19 +108,7 @@ fun M3eCardRow(
                 }
             }
             if (trailing != null) {
-                Text(
-                    text = trailing,
-                    style = M3.typography.labelMedium,
-                    color = W3.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            } else if (onClick != null) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = W3.colorScheme.onSurfaceVariant,
-                )
+                Text(trailing, style = W3.typography.labelSmall, color = W3.colorScheme.secondary, maxLines = 1)
             }
         }
     }
@@ -124,8 +116,8 @@ fun M3eCardRow(
     if (onClick != null) {
         Card(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) { body() }
     } else {
         // 同 [M3eSettingRow]：不可点 ≠ 不可用，别压低整块内容的透明度
@@ -348,18 +340,11 @@ fun M3eChip(
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
-    /*
-     * 32dp —— 这是 Wear 上 chip 的高度（按钮 52、chip 32）。
-     *
-     * 标签用 labelSmall（13sp）：chip 是"分类标记"，不是动作，
-     * 尺寸跟正文拉开才有层次。触摸区由 Compose 的最小交互尺寸兜住，
-     * 视觉上小、点起来仍然是 48dp。
-     */
     if (selected) {
         FilledTonalButton(
             onClick = onClick ?: {},
             enabled = onClick != null,
-            modifier = Modifier.height(32.dp),
+            modifier = Modifier.heightIn(min = 44.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
             label = {
                 Text(
@@ -374,7 +359,7 @@ fun M3eChip(
         OutlinedButton(
             onClick = onClick ?: {},
             enabled = onClick != null,
-            modifier = Modifier.height(32.dp),
+            modifier = Modifier.heightIn(min = 44.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
             border = BorderStroke(1.dp, W3.colorScheme.outlineVariant),
             label = {
@@ -831,7 +816,7 @@ fun M3eStepperRow(
             IconButton(
                 onClick = { onDecrease?.invoke() },
                 enabled = onDecrease != null,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(44.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowDown,
@@ -848,7 +833,7 @@ fun M3eStepperRow(
             IconButton(
                 onClick = { onIncrease?.invoke() },
                 enabled = onIncrease != null,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(44.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowUp,
@@ -888,9 +873,10 @@ fun M3eCaption(text: String, modifier: Modifier = Modifier) {
 fun M3eSectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        style = M3.typography.labelMedium,
+        style = W3.typography.labelMedium,
         color = W3.colorScheme.primary,
-        modifier = modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp),
+        textAlign = TextAlign.Center,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     )
 }
 
@@ -1070,8 +1056,8 @@ fun M3eDialogRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(20.dp))
             .then(
                 if (selected) {
                     Modifier.background(W3.colorScheme.primaryContainer.copy(alpha = 0.45f))
