@@ -82,6 +82,7 @@ import com.dshwatch.ui.screens.chat.AgentWorkBlock
 import com.dshwatch.ui.screens.chat.workStepsOf
 import com.dshwatch.ui.screens.chat.artifactSizeOf
 import com.dshwatch.ui.screens.chat.groupMessages
+import com.dshwatch.ui.screens.chat.assistantBodyOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -812,7 +813,7 @@ private fun PhoneTurn(
     val single = messages.size == 1
     val isUser = first.role == Role.USER
     val isStreaming = live != null
-    val body = live?.text ?: last.content
+    val body = assistantBodyOf(messages, live)
     val reasoning = live?.reasoning ?: last.reasoning
 
     val allCalls = if (showWork) messages.flatMap { it.toolCalls } else emptyList()

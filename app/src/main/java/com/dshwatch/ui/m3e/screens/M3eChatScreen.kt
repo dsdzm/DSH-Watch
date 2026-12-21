@@ -89,6 +89,7 @@ import com.dshwatch.ui.nav.WatchNavigator
 import com.dshwatch.ui.screens.chat.AgentWorkBlock
 import com.dshwatch.ui.screens.chat.artifactSizeOf
 import com.dshwatch.ui.screens.chat.groupMessages
+import com.dshwatch.ui.screens.chat.assistantBodyOf
 import com.dshwatch.ui.screens.chat.openScreen
 import com.dshwatch.ui.screens.chat.rememberTokensPerSecond
 import com.dshwatch.ui.screens.scene.ScenePickerDialog
@@ -552,7 +553,7 @@ private fun M3eTurn(
     val single = messages.size == 1
     val isUser = first.role == Role.USER
     val isStreaming = live != null
-    val body = live?.text ?: last.content
+    val body = assistantBodyOf(messages, live)
     val reasoning = live?.reasoning ?: last.reasoning
 
     // 编程场景才画思维链 / 工具卡；酒馆里那些是噪音

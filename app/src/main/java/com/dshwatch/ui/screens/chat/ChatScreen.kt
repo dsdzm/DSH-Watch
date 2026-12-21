@@ -1165,7 +1165,7 @@ private fun MessageItem(
     showWork: Boolean = true,
 ) {
     val s = LocalStrings.current
-    val body = live?.text ?: message.content
+    val body = assistantBodyOf(listOf(message), live)
     val reasoning = live?.reasoning ?: message.reasoning
     val isUser = message.role == Role.USER
     val isStreaming = live != null
@@ -1584,6 +1584,27 @@ internal fun groupMessages(msgs: List<ChatMessage>): List<MessageGroup> {
         out.add(MessageGroup("t_${run.first().id}", run))
     }
     return out
+}
+
+/**
+ * 多步工具回合的助手正文不能只读最后一个占位消息。
+ *
+ * Agent 每调用一批工具就会追加一条 assistant 消息。下一批工具开始时，
+ * 最新消息通常还是空正文，直接取 `last.content` 会把上一段已经显示过的
+ * 助手回复从屏幕上清掉。把同一回合已经落地的正文保留下来，再接上当前
+ * 流式片段，工具链刷新时对话内容就不会闪退。
+ */
+internal fun assistantBodyOf(messages: List<ChatMessage>, live: LiveDelta?): String {
+    if (messages.isEmpty()) return live?.text.orEmpty()
+    if (messages.first().role == Role.USER) return live?.text ?: messages.last().content
+    val stored = messages
+        .asSequence()
+        .filter { it.role == Role.ASSISTANT && it.content.isNotBlank() }
+        .map { it.content }
+        .toList()
+    val currentLive = live?.takeIf { it.messageId == messages.last().id }?.text
+        ?.takeIf { it.isNotBlank() }
+    return (stored + listOfNotNull(currentLive)).joinToString("\n\n")
 }
 
 /** LazyColumn 的渲染单元：一个 key 对应「一条」前端可见的消息回合 */

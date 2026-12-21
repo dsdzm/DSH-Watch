@@ -74,6 +74,15 @@ class ChatScrollAndCardTest {
     }
 
     @Test
+    fun `多步工具回合保留已经生成的助手正文`() {
+        val body = code("ui/screens/chat/ChatScreen.kt")
+        assertThat(body).contains("internal fun assistantBodyOf")
+        assertThat(body).contains("filter { it.role == Role.ASSISTANT")
+        assertThat(code("ui/phone/PhoneChatScreen.kt")).contains("assistantBodyOf(messages, live)")
+        assertThat(code("ui/m3e/screens/M3eChatScreen.kt")).contains("assistantBodyOf(messages, live)")
+    }
+
+    @Test
     fun `切换会话时重新落位`() {
         // landed 是一次性的；不随会话重置的话，切到下一条会话会沿用「已经落过底」
         assertThat(code("ui/screens/chat/ChatScreen.kt"))
