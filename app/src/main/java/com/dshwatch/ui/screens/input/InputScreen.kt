@@ -82,6 +82,9 @@ fun InputScreen(
     var text by remember { mutableStateOf(initial) }
     // 上一次发送因为「正在生成」被挡下来：留在本页，并给出原因
     var busy by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    val streaming by container.engine.streaming.collectAsStateWithLifecycle()
+    LaunchedEffect(streaming) { if (!streaming) busy = false }
     val focusRequester = remember { FocusRequester() }
     val settings by container.settings.collectAsStateWithLifecycle()
     val conversation by container.engine.conversation.collectAsStateWithLifecycle()
@@ -119,15 +122,19 @@ fun InputScreen(
             attachNote = "一次最多带 ${AttachmentKinds.MAX_FILES} 个文件"
             return
         }
+        if (attachBusy) return
+        attachBusy = true
+        attachNote = ""
         scope.launch {
-            attachBusy = true
-            attachNote = ""
-            val att = withContext(Dispatchers.IO) {
-                AttachmentStore.import(context, context.filesDir, uri)
+            try {
+                val att = withContext(Dispatchers.IO) {
+                    AttachmentStore.import(context, context.filesDir, uri)
+                }
+                attachments.add(att)
+                if (!att.ok) attachNote = "${att.name}：${att.error}"
+            } finally {
+                attachBusy = false
             }
-            attachments.add(att)
-            if (!att.ok) attachNote = "${att.name}：${att.error}"
-            attachBusy = false
         }
     }
 
@@ -224,33 +231,30 @@ fun InputScreen(
      * 关闭输入页等于把用户刚打的字吃掉。
      */
     fun submit() {
-        if (attachBusy || changingModel) return
+        if (submitting || attachBusy || changingModel) return
         val value = text.trim()
         val atts = attachments.filter { it.ok }
         // 只带附件不写字是合法用法：上传一份文件直接问「这份合同有什么风险」
         if (value.isEmpty() && atts.isEmpty()) return
 
+        submitting = true
+        fun dispatch() {
+            if (container.engine.send(value, atts)) {
+                nav.pop()
+            } else {
+                submitting = false
+                busy = container.engine.streaming.value
+                if (!busy) attachNote = "消息未发出，内容已保留，请重试"
+            }
+        }
         if (fishMode && container.engine.streaming.value) {
-            /*
-             * 插话。
-             *
-             * 引擎在生成中会拒绝新消息（返回 false），所以要先把这一轮停掉。
-             * 中间那 320ms 不是随便等的：它是"她停住听你说"的那一拍，
-             * 短了像机器在排队，长了像没听见。发成功才退页 —— 失败就把字留着，
-             * 用户还能再按一次，而不是白白丢一句话。
-             */
             scope.launch {
                 container.engine.stop()
                 delay(320)
-                if (container.engine.send(value, atts)) nav.pop() else busy = true
+                dispatch()
             }
-            return
-        }
-
-        if (container.engine.send(value, atts)) {
-            nav.pop()
         } else {
-            busy = true
+            dispatch()
         }
     }
 
@@ -269,7 +273,7 @@ fun InputScreen(
                     PrimaryButton(
                         text = s.send,
                         modifier = Modifier.weight(1f),
-                        enabled = !attachBusy && !changingModel && (text.isNotBlank() || attachments.any { it.ok }),
+                        enabled = !submitting && !attachBusy && !changingModel && (text.isNotBlank() || attachments.any { it.ok }),
                         onClick = { submit() },
                     )
                 }

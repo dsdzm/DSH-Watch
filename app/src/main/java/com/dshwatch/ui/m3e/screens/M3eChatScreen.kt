@@ -25,8 +25,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.PieChart
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -93,7 +92,6 @@ import com.dshwatch.ui.screens.chat.assistantBodyOf
 import com.dshwatch.ui.screens.chat.openScreen
 import com.dshwatch.ui.screens.chat.rememberTokensPerSecond
 import com.dshwatch.ui.screens.scene.ScenePickerDialog
-import com.dshwatch.ui.screens.scene.sceneIcon
 import com.dshwatch.ui.theme.isM3eUi
 import com.dshwatch.util.Fmt
 import com.dshwatch.util.findActivity
@@ -157,6 +155,7 @@ fun M3eChatScreen(
     var showAgentDialog by remember { mutableStateOf(false) }
     var showScenePicker by remember { mutableStateOf(false) }
     var showContext by remember { mutableStateOf(false) }
+    var showMoreActions by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ChatMessage?>(null) }
     /** 正在编辑的那条提问。非空时弹出编辑框 */
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
@@ -214,17 +213,12 @@ fun M3eChatScreen(
         // 列表 state 交给骨架：时间文字随上滑淡出、右侧指示器跟着走
         listState = listState,
         actions = {
-            val dense = LocalDeviceRound()
-            val diameter = if (dense) 36.dp else 44.dp
-            val iconSize = if (dense) 24.dp else 26.dp
             val tap: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit) -> Unit =
                 { icon, desc, onClick ->
                     M3eIconTap(
                         icon = icon,
                         contentDescription = desc,
                         onClick = onClick,
-                        diameter = diameter,
-                        iconSize = iconSize,
                     )
                 }
             tap(Icons.Outlined.History, s.navSessions) { nav.push(Screen.Sessions) }
@@ -232,10 +226,10 @@ fun M3eChatScreen(
                 tap(Icons.Outlined.Add, s.newChat) {
                     scope.launch { engine.newConversation(settings, scene = Scenes.CODING) }
                 }
-                tap(sceneIcon(settings.useScene), "切换模式") { showScenePicker = true }
             }
-            tap(Icons.Outlined.PieChart, s.ctxTitle) { showContext = true }
-            tap(Icons.Outlined.Settings, s.navSettings) { nav.push(Screen.Settings) }
+            // Wear 顶栏最多保留三颗 48dp 触控目标，其余动作进入溢出菜单。
+            // 这样不会为了塞下功能而把命中区缩到 36dp。
+            tap(Icons.Outlined.MoreVert, "更多操作") { showMoreActions = true }
         },
         bottomOverlay = true,
         horizontalInset = 0.dp,
@@ -476,6 +470,40 @@ fun M3eChatScreen(
                 }
             },
             buttons = { M3eDialogButton(s.cancel) { showModelPicker = false } },
+        )
+    }
+
+    if (showMoreActions) {
+        M3eDialog(
+            onDismissRequest = { showMoreActions = false },
+            title = "更多操作",
+            content = {
+                if (codingScene) {
+                    M3eDialogRow(
+                        title = "切换模式",
+                        subtitle = settings.useScene,
+                        onClick = {
+                            showMoreActions = false
+                            showScenePicker = true
+                        },
+                    )
+                }
+                M3eDialogRow(
+                    title = s.ctxTitle,
+                    onClick = {
+                        showMoreActions = false
+                        showContext = true
+                    },
+                )
+                M3eDialogRow(
+                    title = s.navSettings,
+                    onClick = {
+                        showMoreActions = false
+                        nav.push(Screen.Settings)
+                    },
+                )
+            },
+            buttons = { M3eDialogButton(s.cancel) { showMoreActions = false } },
         )
     }
 
@@ -902,16 +930,6 @@ private fun BannerStrip(text: String, onDismiss: () -> Unit) {
         }
     }
 }
-
-/**
- * 当前屏幕是不是圆屏。
- *
- * 五颗动作在圆屏上超过弦宽，要降到 36dp；方屏一直是 44dp。
- * 这里单独取一次而不是各页各自判断，避免同一排图标在不同页面尺寸不一。
- */
-@Composable
-private fun LocalDeviceRound(): Boolean =
-    com.dshwatch.ui.theme.LocalDeviceProfile.current.isRound
 
 /** 对话框底部的取消，统一 48dp 高度 */
 @Composable

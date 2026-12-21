@@ -562,7 +562,23 @@ class ChatEngine(
     private val _question = MutableStateFlow<PendingQuestion?>(null)
     val question: StateFlow<PendingQuestion?> = _question.asStateFlow()
 
-    private var job: Job? = null
+    @Volatile private var job: Job? = null
+
+    // 先登记再启动。保存和收尾全部完成后才通知界面空闲。
+    @Synchronized
+    private fun launchTurn(block: suspend () -> Unit): Boolean {
+        if (job?.isActive == true) return false
+        val turn = appScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { guardedRun(block) }
+        job = turn
+        turn.invokeOnCompletion {
+            synchronized(this) {
+                // 停止后旧任务可能比新任务更晚退出。
+                if (job === turn) setStreaming(false)
+            }
+        }
+        return turn.start()
+    }
+
     private val ioMutex = Mutex()
 
     @Volatile
@@ -822,28 +838,25 @@ class ChatEngine(
             _banner.value = Banner("正在生成中，先停止或等待完成")
             return false
         }
-        job = appScope.launch {
-            guardedRun {
-                /*
-                 * 出图 / 出视频模型走另一条链。
-                 *
-                 * 判定放在这里而不是界面上：三个入口（输入页、快捷选项、重发）
-                 * 都汇聚到 send()，判一次就都对了；让每个入口各自判，
-                 * 迟早漏一个 —— 漏掉的那个会对着 image 模型发 /chat/completions，
-                 * 拿回一句「我是 image 模型，请用 /v1/images/generations」。
-                 */
-                val kind = mediaKindOfActiveModel()
-                if (kind != null) {
-                    if (attachments.isNotEmpty()) {
-                        _banner.value = Banner("当前是出图/出视频模型，附件不会参与生成")
-                    }
-                    runMediaSend(trimmed, kind, reuseUserMessage = false)
-                } else {
-                    runSend(trimmed, regenerateOf = "", attachments = attachments)
+        return launchTurn {
+            /*
+             * 出图 / 出视频模型走另一条链。
+             *
+             * 判定放在这里而不是界面上：三个入口（输入页、快捷选项、重发）
+             * 都汇聚到 send()，判一次就都对了；让每个入口各自判，
+             * 迟早漏一个 —— 漏掉的那个会对着 image 模型发 /chat/completions，
+             * 拿回一句「我是 image 模型，请用 /v1/images/generations」。
+             */
+            val kind = mediaKindOfActiveModel()
+            if (kind != null) {
+                if (attachments.isNotEmpty()) {
+                    _banner.value = Banner("当前是出图/出视频模型，附件不会参与生成")
                 }
+                runMediaSend(trimmed, kind, reuseUserMessage = false)
+            } else {
+                runSend(trimmed, regenerateOf = "", attachments = attachments)
             }
         }
-        return true
     }
 
     /**
@@ -886,16 +899,13 @@ class ChatEngine(
      */
     fun proactive(hint: String, providerId: String = "", model: String = ""): Boolean {
         if (job?.isActive == true) return false
-        job = appScope.launch {
-            guardedRun {
-                runSend(
-                    proactiveHint = hint,
-                    providerId = providerId,
-                    modelOverride = model,
-                )
-            }
+        return launchTurn {
+            runSend(
+                proactiveHint = hint,
+                providerId = providerId,
+                modelOverride = model,
+            )
         }
-        return true
     }
 
     /** 当前选中的模型若是出图 / 出视频模型，返回类型；文本模型返回 null */
@@ -933,20 +943,18 @@ class ChatEngine(
         // 已有的版本在前，当前内容在后 —— 第一次重新生成时 versions 是空的
         val versions = target.versions.ifEmpty { listOf(target.snapshot()) }
         val media = target.media.firstOrNull()
-        job = appScope.launch {
-            guardedRun {
-                if (media != null && media.prompt.isNotBlank()) {
-                    // 媒体消息没有「父消息」概念：用户那条提示还在 kept 里，直接复用，
-                    // 否则会多出一条一模一样的用户消息
-                    _messages.value = kept
-                    runMediaSend(media.prompt, media.kind, reuseUserMessage = true)
-                } else {
-                    runSend(
-                        regenerateOf = parent,
-                        existingHistory = kept,
-                        branchVersions = versions,
-                    )
-                }
+        launchTurn {
+            if (media != null && media.prompt.isNotBlank()) {
+                // 媒体消息没有「父消息」概念：用户那条提示还在 kept 里，直接复用，
+                // 否则会多出一条一模一样的用户消息
+                _messages.value = kept
+                runMediaSend(media.prompt, media.kind, reuseUserMessage = true)
+            } else {
+                runSend(
+                    regenerateOf = parent,
+                    existingHistory = kept,
+                    branchVersions = versions,
+                )
             }
         }
     }
@@ -975,14 +983,12 @@ class ChatEngine(
         val target = list[index]
         if (target.role != Role.ASSISTANT || target.isStreaming) return
         if (target.content.isBlank() && target.reasoning.isBlank()) return
-        job = appScope.launch {
-            guardedRun {
-                runSend(
-                    existingHistory = list.dropLast(1),
-                    regenerateOf = target.parentId,
-                    continuation = target,
-                )
-            }
+        launchTurn {
+            runSend(
+                existingHistory = list.dropLast(1),
+                regenerateOf = target.parentId,
+                continuation = target,
+            )
         }
     }
 
@@ -1009,10 +1015,8 @@ class ChatEngine(
             createdAt = System.currentTimeMillis(),
         )
         val kept = list.take(index) + edited
-        job = appScope.launch {
-            guardedRun {
-                runSend(regenerateOf = edited.id, existingHistory = kept)
-            }
+        launchTurn {
+            runSend(regenerateOf = edited.id, existingHistory = kept)
         }
     }
 
@@ -1117,13 +1121,11 @@ class ChatEngine(
             })
         }
         showConversation(stored.copy(messages = restored))
-        job = appScope.launch {
-            guardedRun {
-                runSend(regenerateOf = id, providerId = task.provider, modelOverride = task.model,
-                    resume = resumed, replan = replan)
-            }
+        val started = launchTurn {
+            runSend(regenerateOf = id, providerId = task.provider, modelOverride = task.model,
+                resume = resumed, replan = replan)
         }
-        return "已打开原会话"
+        return if (started) "已打开原会话" else "请先暂停当前任务"
     }
 
     fun dismissBanner() {
@@ -1140,6 +1142,7 @@ class ChatEngine(
      * 只做「取消 + 把已经流出来的内容落盘」，不再调用任何会二次触发取消的公开方法，
      * 避免出现 runSend → startNew → stop → cancel 自己的循环。
      */
+    @Synchronized
     private fun cancelRunning(silent: Boolean) {
         val j = job
         val wasRunning = j != null && j.isActive
@@ -1212,7 +1215,11 @@ class ChatEngine(
      * 没有这层的话，协程异常会被 SupervisorJob 吞掉，用户看到的就是「点了发送没反应」。
      */
     private suspend fun guardedRun(block: suspend () -> Unit) {
-        setStreaming(true)
+        val owner = currentCoroutineContext()[Job]
+        synchronized(this) {
+            if (job !== owner) return
+            setStreaming(true)
+        }
         try {
             block()
         } catch (c: CancellationException) {
@@ -1221,8 +1228,6 @@ class ChatEngine(
             Logx.e(TAG, "发送流程异常", t)
             _live.value = LiveDelta()
             _banner.value = Banner("发送失败：${t.javaClass.simpleName}\n${t.message.orEmpty().take(200)}")
-        } finally {
-            setStreaming(false)
         }
     }
 
@@ -1313,7 +1318,6 @@ class ChatEngine(
         _messages.value = _messages.value + listOfNotNull(userMsg) + assistant
         _banner.value = null
         runCatching { persist(conv) }
-        setStreaming(true)
 
         val baseUrl = provider.normalizedBaseUrl()
         try {
@@ -1383,7 +1387,6 @@ class ChatEngine(
             _banner.value = Banner(msg)
             Logx.w(TAG, "媒体生成失败 kind=$kind model=$model", t)
         } finally {
-            setStreaming(false)
             runCatching {
                 _conversation.value?.let { persist(it) }
             }
@@ -2411,7 +2414,6 @@ class ChatEngine(
             _banner.value = Banner("模型没有返回内容，换个模型或检查参数试试")
         }
 
-        setStreaming(false)
         _live.value = LiveDelta()
 
         /*

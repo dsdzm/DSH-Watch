@@ -80,7 +80,7 @@ fun M3eCardRow(
     val body: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Box(
-                modifier = Modifier.size(if (compact) 32.dp else 38.dp)
+                modifier = Modifier.size(if (compact) 36.dp else 40.dp)
                     .clip(RoundedCornerShape(50))
                     .background(W3.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -88,7 +88,7 @@ fun M3eCardRow(
                 Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 18.dp else 22.dp),
                     tint = W3.colorScheme.onPrimaryContainer)
             }
-            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+            Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -110,21 +110,29 @@ fun M3eCardRow(
             if (trailing != null) {
                 Text(trailing, style = W3.typography.labelSmall, color = W3.colorScheme.secondary, maxLines = 1)
             }
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = W3.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 
     if (onClick != null) {
         Card(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = modifier.fillMaxWidth().heightIn(min = M3eWearTokens.rowMinHeight),
+            contentPadding = M3eWearTokens.cardPadding,
         ) { body() }
     } else {
         // 同 [M3eSettingRow]：不可点 ≠ 不可用，别压低整块内容的透明度
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
+                .clip(M3eWearTokens.cardShape)
                 .background(W3.colorScheme.surfaceContainer),
         ) {
             Box(Modifier.padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) { body() }
@@ -148,7 +156,7 @@ fun M3eSettingCard(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(M3eWearTokens.itemGap),
         content = content,
     )
 }
@@ -172,8 +180,8 @@ fun M3eSettingRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 14.dp, vertical = 4.dp),
+                .heightIn(min = M3eWearTokens.rowMinHeight)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -216,7 +224,7 @@ internal fun M3eStaticSurface(content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(26.dp))
+            .clip(M3eWearTokens.cardShape)
             .background(W3.colorScheme.surfaceContainerHigh),
     ) {
         content()
@@ -879,8 +887,8 @@ fun M3eSectionHeader(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = W3.typography.labelMedium,
         color = W3.colorScheme.primary,
-        textAlign = TextAlign.Center,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        textAlign = TextAlign.Start,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
 

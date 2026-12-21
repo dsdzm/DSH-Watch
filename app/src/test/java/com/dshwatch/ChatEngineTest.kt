@@ -256,6 +256,33 @@ class ChatEngineTest {
     // ================= 基础收发 =================
 
     @Test
+    fun `idle notification permits immediate attachment send but double submit is blocked`() = runTest {
+        val backend = ScriptedBackend(List(3) { listOf(ChatEvent.Text("收到"), ChatEvent.Completed) })
+        val (engine, _) = buildEngine(this, settingsWithProvider(), backend)
+        val image = tmp.newFile("instant.png")
+        val doc = tmp.newFile("instant.txt").apply { writeText("下一份文件") }
+        val files = listOf(
+            com.dshwatch.domain.model.Attachment("photo", image.name,
+                kind = com.dshwatch.domain.model.AttachmentKinds.IMAGE, path = image.absolutePath),
+            com.dshwatch.domain.model.Attachment("doc", doc.name, textPath = doc.absolutePath),
+        )
+        val accepted = mutableListOf<Boolean>()
+        engine.onStreamingChanged = { active ->
+            if (!active && accepted.size < files.size) {
+                accepted.add(engine.send("", listOf(files[accepted.size])))
+            }
+        }
+        assertThat(engine.send("第一轮")).isTrue()
+        assertThat(engine.send("", files)).isFalse()
+        advanceUntilIdle()
+        assertThat(accepted).containsExactly(true, true)
+        assertThat(backend.requests).hasSize(3)
+        assertThat(backend.requests[1].history.last().images).containsExactly(image.absolutePath)
+        assertThat(backend.requests[2].history.last().content).contains("下一份文件")
+        assertThat(engine.streaming.value).isFalse()
+    }
+
+    @Test
     fun `image or document can be sent without typing a prompt`() = runTest {
         val backend = ScriptedBackend(List(2) { listOf(ChatEvent.Text("收到"), ChatEvent.Completed) })
         val (engine, _) = buildEngine(this, settingsWithProvider(), backend)

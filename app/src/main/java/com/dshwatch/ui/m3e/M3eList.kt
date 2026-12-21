@@ -76,7 +76,7 @@ fun M3eList(
     state: TransformingLazyColumnState,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = M3eListPadding,
-    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(6.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(M3eWearTokens.itemGap),
     /**
      * 要不要给每一项套鱼眼变换。
      *
@@ -116,7 +116,7 @@ fun M3eList(
 }
 
 /** 列表的内边距：上下留够首尾项的呼吸，左右让圆角躲开圆周 */
-val M3eListPadding = PaddingValues(horizontal = 6.dp, vertical = 32.dp)
+val M3eListPadding = M3eWearTokens.listPadding
 
 /**
  * [M3eList] 的 scope。

@@ -228,16 +228,21 @@ fun PhoneChatScreen(
     }
 
     fun submit() {
+        if (attachBusy) return
         val value = input.trim()
-        if (value.isEmpty() && attachments.isEmpty()) return
-        if (engine.send(value, attachments.filter { it.ok })) {
+        val files = attachments.filter { it.ok }
+        if (value.isEmpty() && files.isEmpty()) {
+            attachments.firstOrNull()?.let { attachNote = "${it.name}：${it.error}" }
+            return
+        }
+        if (engine.send(value, files)) {
             input = ""
             attachments.clear()
             attachNote = ""
             historyVersion++
         } else {
             // 上一轮还在生成：内容留在框里，别把用户刚打的字吃掉
-            attachNote = "上一轮还在生成，等它写完再发"
+            attachNote = if (engine.streaming.value) "上一轮还在生成，等它写完再发" else "消息未发出，内容已保留，请重试"
         }
     }
 
@@ -247,14 +252,19 @@ fun PhoneChatScreen(
             attachNote = "一次最多带 ${AttachmentKinds.MAX_FILES} 个文件"
             return
         }
+        if (attachBusy) return
+        attachBusy = true
+        attachNote = ""
         scope.launch {
-            attachBusy = true
-            val att = withContext(Dispatchers.IO) {
-                AttachmentStore.import(context, context.filesDir, uri)
+            try {
+                val att = withContext(Dispatchers.IO) {
+                    AttachmentStore.import(context, context.filesDir, uri)
+                }
+                attachments.add(att)
+                if (!att.ok) attachNote = "${att.name}：${att.error}"
+            } finally {
+                attachBusy = false
             }
-            attachments.add(att)
-            if (!att.ok) attachNote = "${att.name}：${att.error}"
-            attachBusy = false
         }
     }
 

@@ -592,6 +592,15 @@ object AppChangelog {
      */
     val betaEntries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.24.2-beta.50",
+            date = "2026-12-21",
+            highlights = listOf(
+                "修复仅发送图片或文件时偶发误报上一轮仍在生成的问题，保留附件读取失败的具体原因",
+                "重构 M3E Wear 页面骨架：统一手表安全边距、列表间距、卡片行高度和圆角，提升圆屏上的可读性与触控命中率",
+                "聊天页顶栏改为最多三颗标准触控按钮，其余功能收进溢出菜单，保留模式切换、上下文用量和设置入口",
+            ),
+        ),
+        ChangelogEntry(
             version = "1.24.2-beta.29",
             date = "2026-12-02",
             highlights = listOf(

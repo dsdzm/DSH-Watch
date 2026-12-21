@@ -602,12 +602,12 @@ internal fun PhoneComposer(
                             disabledIndicatorColor = Color.Transparent,
                         ),
                     )
-                    val canSend = input.isNotBlank() || attachments.isNotEmpty()
+                    val canSend = input.isNotBlank() || attachments.any { it.ok }
                     // 只有「生成中且不允许插话」或「生成中但一个字都没打」才显示停止
                     val showStop = streaming && !(streamingSend && canSend)
                     FilledIconButton(
                         onClick = { if (showStop) onStop() else onSend() },
-                        enabled = showStop || canSend,
+                        enabled = showStop || (canSend && (!busy || streamingSend && streaming)),
                         modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(40.dp),
                     ) {
                         Icon(

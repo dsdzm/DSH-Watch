@@ -66,10 +66,10 @@ internal val M3eTimeTextInset = 32.dp
  * 于是 M3E 的卡片会一直贴到屏幕边 —— 圆屏的四个角直接把卡片切掉。
  * 圆屏的安全区是物理事实，不该跟着一个偏好开关走。
  *
- * 列表页传 0：`TransformingLazyColumn` 自己有一份 `contentPadding`（横向 6dp），
- * 再叠一层就是 14dp，卡片会窄得像手机上的缩略图。
+ * 列表页传 0：`TransformingLazyColumn` 自己有一份统一的列表内边距，
+ * 表单页则使用这里的页面安全边距。
  */
-internal val M3ePageInset = 8.dp
+internal val M3ePageInset = M3eWearTokens.screenInset
 
 /**
  * 给 [M3eEdgeButton] 让出的高度。
@@ -455,12 +455,12 @@ private fun StackedBar(
 fun M3eBackButton(onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier.size(44.dp),
+        modifier = Modifier.size(M3eWearTokens.touchTarget),
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = LocalStrings.current.back,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -479,12 +479,12 @@ fun M3eIconTap(
     enabled: Boolean = true,
     onClick: () -> Unit,
     /**
-     * 命中区直径。默认 44dp（Wear 的常规值）。
+     * 命中区直径。默认 48dp（Wear 的推荐触控目标）。
      *
      * 五颗动作时传 36dp：5×44=220dp 已经超过圆屏那一行的弦宽（约 189dp），
      * 两侧的图标会被圆周切掉。
      */
-    diameter: Dp = 44.dp,
+    diameter: Dp = M3eWearTokens.touchTarget,
     /** 图标边长，默认 26dp（Wear M3 规范） */
     iconSize: Dp = 26.dp,
 ) {
