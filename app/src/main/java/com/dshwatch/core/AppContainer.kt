@@ -328,8 +328,8 @@ class AppContainer(private val app: Context) {
 
     // ---------------- QQ 桥接 ----------------
 
-    /** OneBot 客户端，跟着设置里的地址 / token 走 */
-    val oneBot = com.dshwatch.net.qq.OneBotClient(json)
+    /** QQ Max 本机桥客户端（默认 127.0.0.1:18811），跟着设置里的地址走 */
+    val qqMax = com.dshwatch.net.qq.QqMaxClient(json)
 
     /**
      * QQ 专用引擎。
@@ -382,7 +382,7 @@ class AppContainer(private val app: Context) {
         settingsRepo = settingsRepo,
         engine = qqEngine,
         store = conversationStore,
-        client = oneBot,
+        client = qqMax,
         json = json,
         scope = appScope,
     )

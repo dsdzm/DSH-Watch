@@ -90,9 +90,9 @@ internal fun QqGroup(
         SwitchRow(
             title = s.groupQq,
             subtitle = if (s.isChinese) {
-                "把 QQ 消息转进对话，并把回复发回去。需要本机跑着 NapCat / SnowLuma"
+                "连接手表上的 QQ Max 本机桥，把 QQ 消息转进对话并把回复发回去"
             } else {
-                "Forward QQ messages into chats and send replies back (needs NapCat/SnowLuma)"
+                "Connect to QQ Max's local bridge to forward QQ messages and send replies back"
             },
             checked = cfg.enabled,
             onCheckedChange = { setEnabled(it) },
@@ -205,11 +205,12 @@ internal fun QqGroup(
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (s.isChinese) {
-                "用法：手机上用 Termux 起一个 OneBot 后端（NapCat 或 SnowLuma），" +
-                    "开 HTTP 服务并监听 127.0.0.1:3000，然后回到这里打开开关。"
+                "用法：手表上打开 QQ Max 的「QQMax 本机桥」并让机器人运行，" +
+                    "这里填好 QQMax 地址（默认 127.0.0.1:18811）后打开开关即可。" +
+                    "QQ Max 还能反过来调用 DSH 的联网搜索 / B 站工具。"
             } else {
-                "Run an OneBot backend (NapCat / SnowLuma) in Termux, expose HTTP on " +
-                    "127.0.0.1:3000, then enable this switch."
+                "Open QQ Max's local bridge and keep its bot running, then enable this switch. " +
+                    "Default address: 127.0.0.1:18811."
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.outline,
@@ -225,7 +226,7 @@ internal fun QqGroup(
             title = if (s.isChinese) "连接状态" else "Status",
             subtitle = when {
                 !st.running -> if (s.isChinese) "服务未启动" else "Service not running"
-                st.connected -> if (s.isChinese) "已连上后端" else "Connected"
+                st.connected -> if (s.isChinese) "已连上 QQMax 本机桥" else "Connected to QQMax"
                 st.error.isNotBlank() -> st.error
                 else -> if (s.isChinese) "正在连接…" else "Connecting…"
             },
@@ -240,7 +241,7 @@ internal fun QqGroup(
         SettingRow(
             title = if (s.isChinese) "登录账号" else "Account",
             subtitle = if (st.selfId.isBlank()) {
-                if (s.isChinese) "还没拿到（检查 token 或后端是否已登录）" else "unknown"
+                if (s.isChinese) "还没拿到（检查 QQMax 是否运行 / 本机桥是否开启）" else "unknown"
             } else {
                 st.selfId + if (st.nickname.isNotBlank()) " · ${st.nickname}" else ""
             },
@@ -259,27 +260,16 @@ internal fun QqGroup(
     SectionHeader(if (s.isChinese) "后端" else "Backend")
     SettingCard {
         SettingRow(
-            title = if (s.isChinese) "地址" else "Address",
-            subtitle = cfg.baseUrl.ifBlank { "http://127.0.0.1:3000" },
+            title = if (s.isChinese) "QQMax 本机桥地址" else "QQMax bridge address",
+            subtitle = cfg.baseUrl.ifBlank { "http://127.0.0.1:18811" },
             trailing = "›",
             showDivider = true,
             onClick = { editing = FIELD_URL },
         )
         SettingRow(
-            title = if (s.isChinese) "访问令牌" else "Access token",
-            subtitle = if (cfg.token.isBlank()) {
-                if (s.isChinese) "后端没设 token 就留空" else "leave empty if none"
-            } else {
-                "••••••"
-            },
-            showDivider = true,
-            trailing = "›",
-            onClick = { editing = FIELD_TOKEN },
-        )
-        SettingRow(
             title = if (s.isChinese) "我的 QQ 号" else "My QQ id",
             subtitle = if (cfg.selfId.isBlank()) {
-                if (s.isChinese) "留空则启动时自动问后端要" else "auto-detect"
+                if (s.isChinese) "留空则启动时自动向 QQMax 查询" else "auto-detect"
             } else {
                 cfg.selfId
             },
@@ -295,24 +285,24 @@ internal fun QqGroup(
         SettingRow(
             title = if (s.isChinese) "测试连接" else "Test connection",
             subtitle = if (probing) {
-                if (s.isChinese) "正在问后端…" else "asking backend…"
+                if (s.isChinese) "正在问 QQMax…" else "asking QQMax…"
             } else {
-                if (s.isChinese) "调一次 get_login_info 看通不通" else "calls get_login_info"
+                if (s.isChinese) "调一次 /ping 看 QQMax 本机桥通不通" else "calls /ping on QQMax"
             },
             trailing = "◎",
             onClick = {
                 if (probing) return@SettingRow
                 probing = true
                 scope.launch {
-                    container.oneBot.update(cfg)
-                    val r = runCatching { container.oneBot.loginInfo() }
+                    container.qqMax.update(cfg)
+                    val r = runCatching { container.qqMax.loginInfo() }
                         .getOrElse {
                             com.dshwatch.net.qq.QqResult.Err(it.message.orEmpty())
                         }
                     probe = when (r) {
                         is com.dshwatch.net.qq.QqResult.Ok ->
-                            (if (s.isChinese) "通了。后端登录的是 " else "OK, logged in as ") +
-                                r.value.userId + " · " + r.value.nickname
+                            (if (s.isChinese) "通了。QQMax 登录的是 " else "OK, QQMax is logged in as ") +
+                                r.value.userId
                         is com.dshwatch.net.qq.QqResult.Err -> r.message
                     }
                     probing = false
@@ -471,7 +461,7 @@ internal fun QqGroup(
     // ---------------- 编辑弹窗 ----------------
     if (editing.isNotEmpty()) {
         val title = when (editing) {
-            FIELD_URL -> if (s.isChinese) "后端地址" else "Backend address"
+            FIELD_URL -> if (s.isChinese) "QQMax 本机桥地址" else "QQMax bridge address"
             FIELD_TOKEN -> if (s.isChinese) "访问令牌" else "Access token"
             FIELD_SELF -> if (s.isChinese) "我的 QQ 号" else "My QQ id"
             FIELD_PRIVATE -> if (s.isChinese) "对方 QQ 号" else "Contact QQ id"
@@ -487,7 +477,7 @@ internal fun QqGroup(
             else -> cfg.prefixes
         }
         val placeholder = when (editing) {
-            FIELD_URL -> "http://127.0.0.1:3000"
+            FIELD_URL -> "http://127.0.0.1:18811"
             FIELD_PRIVATE, FIELD_GROUP, FIELD_SELF -> "123456789"
             FIELD_PREFIX -> if (s.isChinese) "小D,ds" else "hey,ai"
             else -> ""

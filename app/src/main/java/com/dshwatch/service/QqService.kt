@@ -134,16 +134,16 @@ class QqService : Service() {
         val title = when {
             !enabled -> "QQ 桥接已关闭"
             st == null -> "QQ 桥接启动中"
-            st.connected -> "QQ 已连接" + if (st.nickname.isNotBlank()) "·${st.nickname}" else ""
+            st.connected -> "QQMax 已连接" + if (st.nickname.isNotBlank()) "·${st.nickname}" else ""
             else -> "QQ 未连接"
         }
 
         val text = when {
-            st == null -> "正在连本机后端…"
+            st == null -> "正在连接 QQ Max 本机桥…"
             st.error.isNotBlank() -> st.error
             st.selfId.isNotBlank() -> "已处理 ${st.handled} 条" +
                 if (st.lastLine.isNotBlank()) " · ${st.lastLine}" else ""
-            else -> "等待后端响应"
+            else -> "等待 QQ Max 响应"
         }
 
         return NotificationCompat.Builder(this, CHANNEL)
@@ -174,7 +174,7 @@ class QqService : Service() {
             "QQ 消息桥接",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "把 QQ 消息转进对话，并把回复发回去"
+            description = "通过 QQ Max 本机桥收发 QQ 消息"
             setShowBadge(false)
             enableVibration(false)
         }

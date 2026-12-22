@@ -61,6 +61,10 @@ class DshWatchApp : Application() {
             }
         CrashLog.mark("依赖容器构造完成")
 
+        // 本机工具服务（127.0.0.1:18812）：QQ Max 调用联网搜索 / B 站查询用，失败不影响主流程
+        runCatching { com.dshwatch.domain.agent.LocalToolServer.start(this) }
+            .onFailure { Logx.w("ToolServer", "启动本机工具服务失败", it) }
+
         // 生成开始 / 结束时同步前台服务，保证手表锁屏后不被冻结
         container.engine.onStreamingChanged = { streaming ->
             if (streaming) {

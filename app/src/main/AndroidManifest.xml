@@ -156,6 +156,19 @@
                 android:value="保持与本机 OneBot 后端的连接，把 QQ 消息转进对话并把回复发回去" />
         </service>
 
+        <!--
+          本机工具服务：127.0.0.1:18812，只开放只读/联网信息工具。
+          exported=true 是为了让同表的 QQ Max 用显式 Intent 拉起本服务；接口只绑回环。
+        -->
+        <service
+            android:name=".service.ToolBridgeService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="本机只读工具接口，供 QQ Max 调用联网搜索与 B 站查询" />
+        </service>
+
         <!-- 工作空间产物导出：只暴露 files/workspace/，见 res/xml/file_paths.xml -->
         <provider
             android:name="androidx.core.content.FileProvider"

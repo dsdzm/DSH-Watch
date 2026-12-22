@@ -9,7 +9,7 @@ import com.dshwatch.domain.model.Attachment
 import com.dshwatch.domain.model.AttachmentKinds
 import com.dshwatch.domain.model.Conversation
 import com.dshwatch.domain.model.QqSettings
-import com.dshwatch.net.qq.OneBotClient
+import com.dshwatch.net.qq.QqMaxClient
 import com.dshwatch.net.qq.QqMessage
 import com.dshwatch.net.qq.QqOut
 import com.dshwatch.net.qq.QqResult
@@ -49,7 +49,7 @@ import java.security.MessageDigest
  *
  * ## 三条必须守住的规则
  *
- * 1. **自己发的不能当输入。** 机器人发出去的消息会出现在历史接口里，
+ * 1. **自己发的不能当输入。** 机器人发出去的消息出现在历史接口里时，
  *    不过滤就是自己跟自己聊到天荒地老。按 `senderId == selfId` 挡。
  * 2. **启动时不能补发历史。** 第一次看到某个会话时只记位置，不回复 ——
  *    否则一开开关就把昨天的二十条消息全回一遍。
@@ -61,7 +61,7 @@ class QqBridge(
     private val settingsRepo: SettingsRepository,
     private val engine: ChatEngine,
     private val store: ConversationStore,
-    private val client: OneBotClient,
+    private val client: QqMaxClient,
     private val json: Json,
     private val scope: CoroutineScope,
 ) {
