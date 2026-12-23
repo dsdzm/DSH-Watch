@@ -65,6 +65,7 @@ import com.dshwatch.ui.components.rememberCameraShot
 import com.dshwatch.ui.i18n.LocalStrings
 import com.dshwatch.ui.m3e.M3eActionSheetDialog
 import com.dshwatch.ui.m3e.M3eEdgeButton
+import com.dshwatch.ui.m3e.M3ePrimaryButton
 import com.dshwatch.ui.m3e.M3eScreenScaffold
 import com.dshwatch.ui.m3e.M3eSectionHeader
 import com.dshwatch.ui.m3e.M3eSheetAction
@@ -274,6 +275,13 @@ fun M3eInputScreen(
                     cursorColor = W3.colorScheme.primary,
                 ),
                 shape = RoundedCornerShape(22.dp),
+            )
+
+            M3ePrimaryButton(
+                text = s.send,
+                icon = Icons.AutoMirrored.Filled.Send,
+                enabled = canSend,
+                onClick = { submit() },
             )
 
             // 附件动作组（拍照 / 选择文件）

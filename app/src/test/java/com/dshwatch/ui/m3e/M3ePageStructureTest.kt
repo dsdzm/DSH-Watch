@@ -135,6 +135,17 @@ class M3ePageStructureTest {
     }
 
     @Test
+    fun `输入框与附件操作之间提供发送按钮`() {
+        val body = code(src("screens/M3eInputScreen.kt"))
+        val section = body.substringAfter("OutlinedTextField(").substringBefore("M3eTextActionGroup(")
+        assertThat(section).contains("M3ePrimaryButton(")
+        val button = section.substringAfter("M3ePrimaryButton(")
+        assertThat(button).contains("text = s.send")
+        assertThat(button).contains("enabled = canSend")
+        assertThat(button).contains("onClick = { submit() }")
+    }
+
+    @Test
     fun `会话页使用官方 SwipeToReveal 与 TitleCard`() {
         val body = code(src("screens/M3eSessionsScreen.kt"))
         assertThat(body).contains("SwipeToReveal(")
