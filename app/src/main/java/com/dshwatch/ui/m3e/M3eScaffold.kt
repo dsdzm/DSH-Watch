@@ -1,5 +1,6 @@
 package com.dshwatch.ui.m3e
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,215 +14,285 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.ScrollInfoProvider
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.ScreenScaffoldDefaults
+import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.timeTextCurvedText
+import androidx.wear.compose.material3.timeTextSeparator
 import com.dshwatch.ui.i18n.LocalStrings
 import com.dshwatch.ui.wear.LocalCircle
 
 /**
- * 顶栏顶部的让位高度。
+ * 顶部弧形时间文字的安全让位高度。
  *
- * `AppScaffold` 的时间文字是**画在内容之上的浮层**，不参与布局 ——
- * 它不会把内容往下推，只会在原地盖住第一行。所以内容必须自己让出这一段。
- *
- * 这个值是量出来的，不是拍的：Wear M3 的 `TimeText` 是 24dp 的字，
- * 上下各留 4dp 呼吸，合计 32dp。之前这里写的 24dp 只够字高、不含呼吸，
- * 结果顶栏第一行贴着时间文字的下沿，视觉上像被压住。
+ * `AppScaffold` 的 `TimeText` 是浮层绘制，不占位；列表页使用 `TransformingLazyColumn` 的响应式
+ * 顶部内边距自动避让，非列表回落页则以该值为下限防止首行文字与时间重叠。
  */
 internal val M3eTimeTextInset = 32.dp
 
-/**
- * 内容区的横向内收。
- *
- * **不再读 `profile.cornerInsetDp`。**
- *
- * 那个值是给经典界面用的「用户可调」参数，用户可以把它设成 0（这台就是 0），
- * 于是 M3E 的卡片会一直贴到屏幕边 —— 圆屏的四个角直接把卡片切掉。
- * 圆屏的安全区是物理事实，不该跟着一个偏好开关走。
- *
- * 列表页传 0：`TransformingLazyColumn` 自己有一份统一的列表内边距，
- * 表单页则使用这里的页面安全边距。
- */
+/** 非列表回落页的默认横向安全边距 */
 internal val M3ePageInset = M3eWearTokens.screenInset
 
-/**
- * 给 [M3eEdgeButton] 让出的高度。
- *
- * 官方 EdgeButton 的可见高度约 56dp（`EdgeButtonDefaults` 的垂直 padding +
- * 一行 20sp 标签），再留 4dp 缝隙，免得最后一张卡片贴着按钮的上沿。
- */
-private val M3eEdgeButtonGap = 60.dp
+/** 标记当前子树是否已经处于 M3E 全局唯一的 [M3eAppFrame] 内部，避免每页重复嵌套 `AppScaffold` */
+internal val LocalInsideM3eAppScaffold = compositionLocalOf { false }
 
 /**
- * M3E 的页面骨架（固定顶栏版）。
+ * 当前页面向顶部弧形 `TimeText` 汇报的实时简短状态（例如 `"38 t/s"` 或 `"思考中"`）。
+ * 为空时弧顶仅显示纯净时间。
+ */
+internal val LocalM3eTimeStatus = compositionLocalOf<MutableState<String?>> { mutableStateOf(null) }
+
+/** 在 M3E 三屏顶层工作区中将页面平滑切回中屏（主对话页）的回调 */
+internal val LocalM3eJumpToMain = compositionLocalOf<() -> Unit> { {} }
+
+/** 页面向全局弧形时间文字上报临时状态，并在退出组合时自动清理 */
+@Composable
+internal fun M3eReportTimeStatus(status: String?) {
+    val holder = LocalM3eTimeStatus.current
+    DisposableEffect(holder, status) {
+        holder.value = status
+        onDispose {
+            if (holder.value == status) holder.value = null
+        }
+    }
+}
+
+/**
+ * M3E 全局唯一的应用级骨架（位于 [M3eAppRoot] 最外层）。
  *
- * ## 这一版修掉的两个真 bug
+ * 严格遵循 Wear OS Material 3 Expressive 规范：
+ * 整个应用只创建一份 `AppScaffold`，顶部弧形 `TimeText` 与当前活动页的 `ScreenScaffold`
+ * 自动联动（上滑淡出、停下恢复），页面切换时时间文字稳定无闪烁。
+ */
+@Composable
+internal fun M3eAppFrame(content: @Composable BoxScope.() -> Unit) {
+    val statusState = remember { mutableStateOf<String?>(null) }
+    val bg = MaterialTheme.colorScheme.background
+    CompositionLocalProvider(
+        LocalInsideM3eAppScaffold provides true,
+        LocalM3eTimeStatus provides statusState,
+    ) {
+        AppScaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = bg,
+            timeText = {
+                val status = statusState.value
+                TimeText { time ->
+                    if (!status.isNullOrBlank()) {
+                        timeTextCurvedText(status)
+                        timeTextSeparator()
+                    }
+                    timeTextCurvedText(time)
+                }
+            },
+            content = content,
+        )
+    }
+}
+
+/**
+ * Wear OS M3E 原生列表页骨架（无固定顶栏、无左上角返回键）。
  *
- * ### 一、列表滚上去的内容会盖住顶栏
+ * - 顶部由全局 `AppScaffold` 的弧形 `TimeText` 接管，上滑时自动淡出；
+ * - 页面标题由调用方在 [M3eList] 首项通过 `header(...)` 渲染并随滚动缩放；
+ * - 右侧挂载官方弧形 `ScrollIndicator`；
+ * - 底部主操作通过官方 `edgeButton` 槽贴合表盘底弧并随滚动动态形变；
+ * - 返回操作由外层 `SwipeToDismissBox` 原生右滑与系统返回键负责。
+ */
+@Composable
+fun M3eScreenScaffold(
+    listState: TransformingLazyColumnState,
+    modifier: Modifier = Modifier,
+    edgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    content: @Composable BoxScope.(PaddingValues) -> Unit,
+) {
+    val host: @Composable () -> Unit = {
+        if (edgeButton != null) {
+            ScreenScaffold(
+                scrollState = listState,
+                edgeButton = edgeButton,
+                edgeButtonSpacing = ScreenScaffoldDefaults.EdgeButtonSpacing,
+                scrollIndicator = { ScrollIndicator(state = listState) },
+                modifier = modifier.fillMaxSize(),
+                content = content,
+            )
+        } else {
+            ScreenScaffold(
+                scrollState = listState,
+                scrollIndicator = { ScrollIndicator(state = listState) },
+                modifier = modifier.fillMaxSize(),
+                content = content,
+            )
+        }
+    }
+    if (LocalInsideM3eAppScaffold.current) {
+        host()
+    } else {
+        M3eAppFrame { host() }
+    }
+}
+
+/**
+ * Wear OS M3E 原生滚动表单页骨架（配合 `ScrollState`）。
  *
- * `TransformingLazyColumn` 为了让贴边项能缩小、淡出，**关掉了绘制裁剪** ——
- * 这是它做鱼眼变换的前提（缩放后的项需要画到列表边界之外）。
+ * 同样无固定顶栏、挂载右侧官方 `ScrollIndicator` 与可选贴弧 `edgeButton`。
+ */
+@Composable
+fun M3eScreenScaffold(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier,
+    edgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    content: @Composable BoxScope.(PaddingValues) -> Unit,
+) {
+    val host: @Composable () -> Unit = {
+        if (edgeButton != null) {
+            ScreenScaffold(
+                scrollInfoProvider = ScrollInfoProvider(scrollState),
+                edgeButton = edgeButton,
+                edgeButtonSpacing = ScreenScaffoldDefaults.EdgeButtonSpacing,
+                scrollIndicator = { ScrollIndicator(state = scrollState) },
+                modifier = modifier.fillMaxSize(),
+                content = content,
+            )
+        } else {
+            ScreenScaffold(
+                scrollState = scrollState,
+                scrollIndicator = { ScrollIndicator(state = scrollState) },
+                modifier = modifier.fillMaxSize(),
+                content = content,
+            )
+        }
+    }
+    if (LocalInsideM3eAppScaffold.current) {
+        host()
+    } else {
+        M3eAppFrame { host() }
+    }
+}
+
+/**
+ * M3E 兼容页骨架（供尚未独立重写的次级回落页以及 `WatchScaffold` 分派使用）。
  *
- * 代价是：只要列表上面压着一个固定顶栏，滚上去的项就会**直接画在顶栏上面**。
- * 这不是「层级错了」，而是列表压根不管边界。
+ * ## 彻底抛弃旧版手机式固定顶栏
  *
- * 那两张截图正是这个：
- * - 设置页里「自动检查更新」那张卡滚到了时间文字上面，返回键和标题被压在它下面
- * - 对话页里最新的消息盖住了顶栏那一排图标，图标只露出下半截
- *
- * 修法是把「不裁剪」这个自由收回来：内容区显式 `clipToBounds()`。
- * 贴边项的缩放本来就在列表内部完成，裁掉的只是那些**还没进来**的部分 ——
- * 那部分原本就看不见（在圆周外），裁掉没有损失。
- *
- * ### 二、时间文字被压住
- *
- * 见 [M3eTimeTextInset]。
- *
- * ## 顶栏为什么是固定的，而不是跟着列表滚
- *
- * 官方的 `ScreenScaffold` 把标题和动作当作列表项，滚动时会滚走。那对
- * 「一屏一件事」的设置页没问题，但对话页不行 —— 用户一进来就在最底部，
- * 顶栏要是滚走了，他连「设置在哪」都看不到。
- *
- * 所以这里保留固定顶栏，用上面那条裁剪把边界守住。
+ * 不再绘制左上角 `ArrowBack` 返回键，也不再在屏幕顶部压一条占据 80dp 的固定 `CenteredBar` / `StackedBar`：
+ * - 返回统一交给 [M3eAppRoot] 的官方 `SwipeToDismissBox` 原生右滑与系统返回键；
+ * - 若调用方传入标题或顶栏 `actions`，仅在顶部安全区下渲染轻盈的居中 M3E 标题/动作行，
+ *   配合 `clipToBounds` 与轻柔顶沿渐隐，确保 `ScreenScaffold` 与右侧 `ScrollIndicator` 顺畅联动。
  */
 @Composable
 fun M3eScaffold(
     title: String,
-    onBack: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onBack: (() -> Unit)? = null,
     subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable () -> Unit)? = null,
     bottomOverlay: Boolean = false,
-    /**
-     * 顶栏形态。
-     *
-     * `false`（默认）：返回在左、标题居中、动作在右。
-     * `true`：动作收成一排**居中**的圆图标，标题变成下面一行小字。
-     */
-    stackedBar: Boolean = false,
-    /** 内容区横向内收。列表页传 0（列表自己带内边距），表单页用默认值。 */
+    @Suppress("UNUSED_PARAMETER") stackedBar: Boolean = false,
     horizontalInset: Dp = M3ePageInset,
-    /**
-     * 这一页列表的 listState。
-     *
-     * 传了它，[ScreenScaffold] 才会把时间文字、滚动指示器与滚动进度绑定 ——
-     * 时间文字在上滑时淡出，右侧指示器跟着走。不传（表单页、空态）时
-     * 用一个永不滚动的占位 state，行为与旧版一致。
-     */
     listState: TransformingLazyColumnState? = null,
-    /**
-     * 页面底部的边缘主操作（[M3eEdgeButton]）。
-     *
-     * 与 [bottom] 的区别：`bottom` 是页脚里的一条控件（输入框、多颗按钮），
-     * 有左右内边距；`edgeButton` 是**贴着屏幕底边**的单颗 CTA，两侧会被
-     * 圆屏裁掉一截，这是它的形态本身（官方 `ScreenScaffold.edgeButton` 同义）。
-     *
-     * 给了它以后，列表末尾需要自己留出一段空白（一个 `Spacer` 列表项），
-     * 否则最后一条内容会被按钮压住 —— 官方 `ScreenScaffold` 也是这样要求
-     * 调用方把 `contentPadding.bottom` 加上按钮高度。
-     */
+    scrollState: ScrollState? = null,
     edgeButton: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val bg = MaterialTheme.colorScheme.background
-    /*
-     * 圆屏的顶栏不能从屏幕顶边起算。
-     *
-     * `ScreenScaffold` 也不知道这是个圆：它按矩形给出全宽，44dp 的返回键放在
-     * x=8..52，而那一行的圆周只覆盖中间约 90dp 宽 —— 按钮一大半画在圆外，
-     * 用户看到的是「返回键被切掉/被挡住」。
-     *
-     * 所以圆屏上按圆周几何把顶栏整体下移、左右收窄：起点取圆顶下方 0.072d
-     * （和经典骨架 CircleScaffold 同一个位置），横向边距取顶栏中线那一行的
-     * 弦内余量。方屏（LocalCircle == null）交给 Scaffold 的 contentPadding。
-     */
     val circle = LocalCircle.current
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-    /** 圆屏上的顶栏起点。方屏是 null —— 那种情况用官方的 contentPadding */
-    val circleGap: Dp? = circle?.let { (it.top.value + it.diameter.value * 0.072f).dp }
-    /*
-     * 方屏的兜底高度。
-     *
-     * `ScreenScaffold` 给的 `contentPadding.top` 已经包含时间文字，
-     * 但它是按默认字号算的；用户把字号调到 1.15 / 1.3（老花眼很常见）时
-     * TimeText 会等比变高，而它是浮层、不推内容 —— 顶栏标题的上沿就会被
-     * 盖掉一截，看着像「被切掉了」。所以取两者中较大的一个。
-     */
-    val minGap = (M3eTimeTextInset.value * fontScale.coerceIn(1f, 1.6f)).dp
-    val barInset: Dp = if (circle != null && circleGap != null) {
-        // 顶栏中线：(起点 + 约半行高)。边长按这一行算，按钮才不会越界
-        (circle.insetAt(circleGap.value + 22f) + 1f).dp
+    val minTopGap = (M3eTimeTextInset.value * fontScale.coerceIn(1f, 1.5f)).dp
+    val topGap = if (circle != null) {
+        maxOf((circle.top.value + circle.diameter.value * 0.085f).dp, minTopGap)
     } else {
-        horizontalInset
+        minTopGap
     }
+    val hasHeaderText = title.isNotBlank() || !subtitle.isNullOrBlank()
+    val edgeReserve = if (edgeButton != null) 60.dp else 0.dp
 
     val body: @Composable (PaddingValues) -> Unit = { padding ->
-        val gap = circleGap ?: maxOf(padding.calculateTopPadding(), minGap)
+        val resolvedTop = maxOf(padding.calculateTopPadding(), topGap)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                /*
-                 * 有边缘按钮时把内容整体抬起来一条。
-                 *
-                 * EdgeButton 是画在内容之上的（官方槽位就是这么分的），
-                 * 不给它让位，列表最后一项 —— 通常是「导入」「重试」这类
-                 * 收尾操作 —— 会被压在按钮下面，用户滚到底也点不到。
-                 */
-                .padding(bottom = if (edgeButton != null) M3eEdgeButtonGap else 0.dp),
+                .padding(bottom = edgeReserve),
         ) {
-            // 给浮层的时间文字让位。圆屏上这个距离由圆周几何决定。
-            Spacer(Modifier.height(gap))
+            Spacer(Modifier.height(resolvedTop))
 
-            if (stackedBar) {
-                StackedBar(title = title, onBack = onBack, actions = actions)
-            } else {
-                CenteredBar(
-                    title = title,
-                    subtitle = subtitle,
-                    onBack = onBack,
-                    actions = actions,
-                    inset = barInset,
-                )
+            // 轻盈的居中 M3E 页头与可选动作胶囊行（无左上角返回箭头）
+            if (hasHeaderText) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (circle != null) 28.dp else 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (title.isNotBlank()) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (circle != null) 20.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions,
+            )
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    /*
-                     * 这一行是本次修复的核心。
-                     *
-                     * 少了它，滚上去的列表项会画到顶栏和时间文字上面 ——
-                     * 而且**不会报错**，只是看着像布局乱了。
-                     */
                     .clipToBounds(),
             ) {
                 Column(
@@ -231,25 +302,13 @@ fun M3eScaffold(
                     content = content,
                 )
 
-                /*
-                 * 顶栏下沿的一条渐隐。
-                 *
-                 * `clipToBounds` 能让滚上去的内容停在边界上，但**停得很硬** ——
-                 * 卡片上边缘会被一刀切平，看着像被裁坏了。
-                 *
-                 * 铺一条从页面底色到透明的竖渐变，被切的那一截就"化"进背景里。
-                 * 12dp 是刚好够遮住切口、又不至于吃掉一行正文的高度。
-                 */
+                // 轻柔顶部过渡渐隐，避免滚动项在内容区上沿硬切
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(12.dp)
+                        .height(10.dp)
                         .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(bg, bg.copy(alpha = 0f)),
-                            )
-                        ),
+                        .background(Brush.verticalGradient(colors = listOf(bg, bg.copy(alpha = 0f)))),
                 )
 
                 if (bottom != null && bottomOverlay) {
@@ -277,185 +336,72 @@ fun M3eScaffold(
         }
     }
 
-    /*
-     * 每屏都走官方的 `ScreenScaffold`，而不是自己拿 `AppScaffold` 拼。
-     *
-     * 差别不在外观，在三件它替我们做的事：
-     * 1. **时间文字与滚动联动**：滚上去时 TimeText 会淡出，不再一直压在内容上；
-     * 2. **滚动指示器**：右侧那条细弧跟着列表走，长列表能看出自己在哪；
-     * 3. **边缘按钮的定位**：`edgeButton` 槽按屏幕底边算形状，比自己 align
-     *    到内容区底部更准（内容区底部不等于屏幕底边）。
-     *
-     * 传进去的必须是**列表自己的 state**，否则上面三件事都不跟手。
-     * 没有列表的页面（表单、空态）传 null，用一个静态 ScrollState 顶上 ——
-     * 它永远不滚，效果就是「时间文字常显」，与原来一致。
-     */
-    val edgeSlot: (@Composable BoxScope.() -> Unit) = { edgeButton?.invoke() }
-    val staticScroll: LazyListState = rememberLazyListState()
-
-    /*
-     * `AppScaffold` 是**根**，`ScreenScaffold` 是**每屏**，两者不能只留一个。
-     *
-     * - `AppScaffold` 负责真正画出时间文字，并持有 `ScaffoldState`；
-     * - `ScreenScaffold` 把这一屏的滚动状态交给那个 `ScaffoldState`，
-     *   时间文字才知道「现在滚到哪了」——上滑时淡出、停下时回来。
-     *
-     * 只留 `ScreenScaffold` 的话不会报错，但**时间文字会消失**：
-     * 它把内容登记给了一个没人绘制的空 state。反过来只留 `AppScaffold`
-     * 就是改造前的样子：文字永远压在内容上，没有指示器、没有边缘按钮定位。
-     */
-    AppScaffold(
-        modifier = Modifier.fillMaxSize(),
-        timeText = { TimeText() },
-        containerColor = bg,
-    ) {
-        if (listState != null) {
-            ScreenScaffold(
+    val edgeSlot: (@Composable BoxScope.() -> Unit)? = edgeButton?.let { btn -> { btn() } }
+    val host: @Composable () -> Unit = {
+        when {
+            listState != null && edgeSlot != null -> ScreenScaffold(
                 scrollState = listState,
                 edgeButton = edgeSlot,
+                edgeButtonSpacing = ScreenScaffoldDefaults.EdgeButtonSpacing,
+                scrollIndicator = { ScrollIndicator(state = listState) },
                 modifier = Modifier.fillMaxSize(),
-            ) { padding -> body(padding) }
-        } else {
-            ScreenScaffold(
-                scrollState = staticScroll,
+                content = { padding -> body(padding) },
+            )
+            listState != null -> ScreenScaffold(
+                scrollState = listState,
+                scrollIndicator = { ScrollIndicator(state = listState) },
+                modifier = Modifier.fillMaxSize(),
+                content = { padding -> body(padding) },
+            )
+            scrollState != null && edgeSlot != null -> ScreenScaffold(
+                scrollInfoProvider = ScrollInfoProvider(scrollState),
                 edgeButton = edgeSlot,
+                edgeButtonSpacing = ScreenScaffoldDefaults.EdgeButtonSpacing,
+                scrollIndicator = { ScrollIndicator(state = scrollState) },
                 modifier = Modifier.fillMaxSize(),
-            ) { padding -> body(padding) }
-        }
-    }
-}
-
-/**
- * 标准 Wear 顶栏：返回在左、标题居中、动作在右。
- *
- * 标题用 `Box` 铺满整行再居中，而不是「weight(1f) 后居中」——
- * 后者会被两侧按钮的宽度推偏：左边一颗返回、右边一颗设置，标题就会右移 22dp，
- * 左右不对称在圆屏上非常明显。
- */
-@Composable
-private fun CenteredBar(
-    title: String,
-    subtitle: String?,
-    onBack: (() -> Unit)?,
-    actions: @Composable RowScope.() -> Unit,
-    inset: Dp,
-) {
-    /*
-     * 圆表盘上顶栏再压 6dp：46 → 40。
-     *
-     * 屏幕直径只有 330dp，一屏能放的正文字数是固定的；顶栏每多占 6dp，
-     * 就少半行对话。46 是 Wear 官方在方形/手机上的取值，圆盘上不需要那么多
-     * 上下呼吸 —— 两侧本来就是黑的。
-     */
-    val round = LocalCircle.current != null
-    val barHeight = if (round) 40.dp else 46.dp
-    val titleSide = if (round) 40.dp else 48.dp
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = barHeight)
-            .padding(horizontal = inset),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .padding(horizontal = titleSide),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                content = { padding -> body(padding) },
             )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            scrollState != null -> ScreenScaffold(
+                scrollState = scrollState,
+                scrollIndicator = { ScrollIndicator(state = scrollState) },
+                modifier = Modifier.fillMaxSize(),
+                content = { padding -> body(padding) },
+            )
+            else -> {
+                val staticScroll: LazyListState = rememberLazyListState()
+                if (edgeSlot != null) {
+                    ScreenScaffold(
+                        scrollState = staticScroll,
+                        edgeButton = edgeSlot,
+                        edgeButtonSpacing = ScreenScaffoldDefaults.EdgeButtonSpacing,
+                        modifier = Modifier.fillMaxSize(),
+                        content = { padding -> body(padding) },
+                    )
+                } else {
+                    ScreenScaffold(
+                        scrollState = staticScroll,
+                        modifier = Modifier.fillMaxSize(),
+                        content = { padding -> body(padding) },
+                    )
+                }
             }
         }
+    }
 
-        if (onBack != null) {
-            Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                M3eBackButton(onClick = onBack)
-            }
-        }
-
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            content = actions,
-        )
+    if (LocalInsideM3eAppScaffold.current) {
+        host()
+    } else {
+        M3eAppFrame { host() }
     }
 }
 
-/**
- * 动作多的页面用的顶栏：一排居中的圆图标 + 下方一行标题小字。
- *
- * 四颗 40dp 的图标加间隔是 172dp，圆屏顶栏的弦宽正好是这个量级 ——
- * 再塞一个标题就必然互相压。把标题降到第二行，两组各占一行，谁都不挤。
- *
- * 返回键也排进这一行（放在最左）。它是「动作」里最先被找的一个，
- * 混在一排 26dp 的图标里也认得出。
- */
-@Composable
-private fun StackedBar(
-    title: String,
-    onBack: (() -> Unit)?,
-    actions: @Composable RowScope.() -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-            // 间距 0：四颗 44dp 已经是 176dp，圆屏那一行的弦宽只有 189dp，
-            // 再留间隔就顶到圆周了。图标本身只有 26dp，相邻之间视觉上仍有 18dp 空隙。
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) M3eBackButton(onClick = onBack)
-            actions()
-        }
-        if (title.isNotBlank()) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 2.dp),
-            )
-        }
-    }
-}
-
-/**
- * M3E 的返回键。
- *
- * ## 为什么是无底色的图标
- *
- * 灰底圆形（`FilledTonalIconButton`）在手机上是 FAB 的语言，出现在顶栏
- * 左上角会被读成「一颗悬在标题旁边的按钮」，而不是「返回」。
- *
- * Wear 的顶栏动作一律**无容器**：只有 26dp 的图标 + 44dp 的命中区。
- */
+/** 兼容入口：供经典圆屏等既有引用保留的 M3E 风格返回图标按钮 */
 @Composable
 fun M3eBackButton(onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
         modifier = Modifier.size(M3eWearTokens.touchTarget),
+        shapes = IconButtonDefaults.animatedShapes(),
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -465,33 +411,21 @@ fun M3eBackButton(onClick: () -> Unit) {
     }
 }
 
-/**
- * M3E 的顶栏图标按钮。
- *
- * 用 [IconButton] 而不是自己画：它会自动处理涟漪、最小触摸区与无障碍语义。
- *
- * 44dp 命中区 + 26dp 图标是 Wear 的 `IconSize` 规格。
- */
+/** M3E 图标按钮：采用官方弹性按压形变 (`animatedShapes`) 与标准 48dp 触摸目标 */
 @Composable
 fun M3eIconTap(
     icon: ImageVector,
     contentDescription: String?,
     enabled: Boolean = true,
     onClick: () -> Unit,
-    /**
-     * 命中区直径。默认 48dp（Wear 的推荐触控目标）。
-     *
-     * 五颗动作时传 36dp：5×44=220dp 已经超过圆屏那一行的弦宽（约 189dp），
-     * 两侧的图标会被圆周切掉。
-     */
     diameter: Dp = M3eWearTokens.touchTarget,
-    /** 图标边长，默认 26dp（Wear M3 规范） */
-    iconSize: Dp = 26.dp,
+    iconSize: Dp = 24.dp,
 ) {
-    IconButton(
+    FilledTonalIconButton(
         onClick = onClick,
         modifier = Modifier.size(diameter),
         enabled = enabled,
+        shapes = IconButtonDefaults.animatedShapes(),
     ) {
         Icon(
             imageVector = icon,
@@ -502,9 +436,7 @@ fun M3eIconTap(
 }
 
 /**
- * M3E 底部的主操作按钮。
- *
- * 圆屏底部的 FAB 有硬要求：**直径不能超过 0.20d**。再大就会顶到圆周。
+ * M3E 圆形强调按钮（兼容养鱼页及特殊浮层场景，带官方 Expressive 按压形变）。
  */
 @Composable
 fun M3eFab(
@@ -518,8 +450,10 @@ fun M3eFab(
         FilledTonalIconButton(
             onClick = onClick,
             modifier = modifier.size(52.dp),
+            shapes = IconButtonDefaults.animatedShapes(),
             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                contentColor = MaterialTheme.colorScheme.error,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ),
         ) {
             Icon(
@@ -533,6 +467,7 @@ fun M3eFab(
     FilledIconButton(
         onClick = onClick,
         modifier = modifier.size(52.dp),
+        shapes = IconButtonDefaults.animatedShapes(),
     ) {
         Icon(
             imageVector = icon,
@@ -542,7 +477,7 @@ fun M3eFab(
     }
 }
 
-/** 一组横向紧挨着的 M3E 按钮：Expressive 的按钮组形态 */
+/** 一组横向紧挨着的 M3E 按钮 */
 @Composable
 fun M3eButtonRow(
     modifier: Modifier = Modifier,

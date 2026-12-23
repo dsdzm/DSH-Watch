@@ -146,6 +146,9 @@ class WatchNavigator internal constructor(
 ) {
     val current: Screen get() = stack.last()
 
+    /** 栈中当前页的上一页，供 Wear M3E `SwipeToDismissBox` 滑动返回时渲染底层背景 */
+    val previous: Screen? get() = stack.getOrNull(stack.lastIndex - 1)
+
     val canGoBack: Boolean get() = stack.size > 1
 
     val depth: Int get() = stack.size

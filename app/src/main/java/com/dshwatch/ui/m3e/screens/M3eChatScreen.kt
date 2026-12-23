@@ -1,6 +1,7 @@
 package com.dshwatch.ui.m3e.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,28 +12,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,14 +53,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.Card
-import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.EdgeButtonSize
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButtonDefaults
+import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme as W3
+import androidx.wear.compose.material3.SurfaceTransformation
 import com.dshwatch.core.AppContainer
-import com.dshwatch.data.store.ConversationStore
 import com.dshwatch.domain.Choices
 import com.dshwatch.domain.LiveDelta
 import com.dshwatch.domain.Panels
@@ -59,70 +77,52 @@ import com.dshwatch.domain.model.AppSettings
 import com.dshwatch.domain.model.ChatMessage
 import com.dshwatch.domain.model.MessageStatus
 import com.dshwatch.domain.model.Role
+import com.dshwatch.domain.model.ToolStatus
 import com.dshwatch.domain.roleplay.Scenes
 import com.dshwatch.ui.components.AgentModeDialog
 import com.dshwatch.ui.components.AskUserDialog
 import com.dshwatch.ui.components.ChoiceButtons
-import com.dshwatch.ui.components.ContextUsageDialog
-import com.dshwatch.ui.components.GlassDialog
-import com.dshwatch.ui.components.GlassDialogButton
 import com.dshwatch.ui.components.PanelCard
-import com.dshwatch.ui.components.TokenBadge
-import com.dshwatch.ui.components.shareFile
 import com.dshwatch.ui.components.ShareResult
+import com.dshwatch.ui.components.shareFile
 import com.dshwatch.ui.i18n.LocalStrings
-import com.dshwatch.ui.m3e.M3eChip
+import com.dshwatch.ui.m3e.M3eActionSheetDialog
 import com.dshwatch.ui.m3e.M3eConfirmDialog
 import com.dshwatch.ui.m3e.M3eDialog
 import com.dshwatch.ui.m3e.M3eDialogAction
-import com.dshwatch.ui.m3e.M3eDialogRow
+import com.dshwatch.ui.m3e.M3eEdgeButton
 import com.dshwatch.ui.m3e.M3eEmptyState
-import com.dshwatch.ui.m3e.M3eFab
-import com.dshwatch.ui.m3e.M3eIconTap
 import com.dshwatch.ui.m3e.M3eList
-import com.dshwatch.ui.m3e.M3eScaffold
+import com.dshwatch.ui.m3e.M3eReportTimeStatus
+import com.dshwatch.ui.m3e.M3eScreenScaffold
+import com.dshwatch.ui.m3e.M3eSheetAction
+import com.dshwatch.ui.m3e.M3eStaticSurface
+import com.dshwatch.ui.m3e.M3eTextAction
+import com.dshwatch.ui.m3e.M3eTextActionGroup
+import com.dshwatch.ui.m3e.M3eTonalButton
+import com.dshwatch.ui.m3e.M3eWearTokens
 import com.dshwatch.ui.m3e.rememberM3eListState
 import com.dshwatch.ui.markdown.MarkdownText
 import com.dshwatch.ui.nav.Screen
 import com.dshwatch.ui.nav.WatchNavigator
 import com.dshwatch.ui.screens.chat.AgentWorkBlock
 import com.dshwatch.ui.screens.chat.artifactSizeOf
-import com.dshwatch.ui.screens.chat.groupMessages
 import com.dshwatch.ui.screens.chat.assistantBodyOf
+import com.dshwatch.ui.screens.chat.groupMessages
 import com.dshwatch.ui.screens.chat.openScreen
 import com.dshwatch.ui.screens.chat.rememberTokensPerSecond
-import com.dshwatch.ui.screens.scene.ScenePickerDialog
-import com.dshwatch.ui.theme.isM3eUi
 import com.dshwatch.util.Fmt
 import com.dshwatch.util.findActivity
 import kotlinx.coroutines.launch
 
 /**
- * M3E 的对话页 —— **独立实现**，不复用经典页的骨架与气泡。
+ * Wear OS Material 3 Expressive 对话主屏（全新规范实现，零旧布局残留）。
  *
- * ## 结构对照
- *
- * | | 经典 | M3E |
- * |---|---|---|
- * | 容器 | `WatchScaffold` + `LazyColumn` | `M3eScaffold` + `TransformingLazyColumn` |
- * | 气泡 | 手绘圆角背景 + 角色标签行 | 官方 `Card`，标签并入卡内首行 |
- * | 用户色 | 固定蓝灰 / `secondaryContainer` | `primaryContainer`（跟着种子色走） |
- * | 底栏 | 圆屏浮 FAB / 方屏整条输入框 | 一律浮 FAB |
- * | 顶栏 | 四颗图标 + 标题 | 五颗图标一排 + 标题一行（stacked） |
- *
- * ## 为什么用户消息不再左右分栏
- *
- * 手机上「我靠右、AI 靠左」靠的是两侧 40dp 的留白做对称。手表屏宽 200dp，
- * 分出左右各 20dp 之后，两列都只剩 80dp —— 一行只放得下四个汉字。
- * Wear 的官方做法是**全宽卡片 + 换底色**：用户消息用 `primaryContainer`，
- * 助手用默认容器色，靠色相区分说话人，宽度一点都不浪费。
- *
- * ## 为什么保留经典页的几个弹窗
- *
- * 审批（`ToolApprovalDialog`）、提问（`AskUserDialog`）、模型选择这几处，
- * 内部逻辑与「任务是否可继续」强绑定；重画一遍只是把同样的状态机再写一次，
- * 出错代价却是一次误授权。它们本身已经走 Wear 的 `AlertDialog`，
- * 在 M3E 下外观是一致的 —— 所以这里直接复用。
+ * ## 核心结构与操作逻辑
+ * - **无固定顶栏**：全屏留给对话消息流；流式速率直接上报给全局弧形 `TimeText`；
+ * - **主操作贴底弧 (`EdgeButton`)**：闲置为「输入」、生成中平滑切换为红色「停止」、无供应商为「添加供应商」；
+ * - **导航零图标栏**：在顶层三屏工作区中，向右滑直达「控制中枢 & 最近会话」、向左滑直达「系统设置」；
+ * - **清爽阅读 + 全屏操作表**：消息卡内不再堆挤一排文字小按钮，点击卡片或「…」呼出 52dp 大按钮滚屏操作表。
  */
 @Composable
 fun M3eChatScreen(
@@ -143,33 +143,41 @@ fun M3eChatScreen(
     val live by engine.live.collectAsStateWithLifecycle()
     val streaming by engine.streaming.collectAsStateWithLifecycle()
     val banner by engine.banner.collectAsStateWithLifecycle()
-    val ctxSnapshot by engine.context.collectAsStateWithLifecycle()
     val pendingQuestion by engine.question.collectAsStateWithLifecycle()
     val tps = rememberTokensPerSecond(engine, streaming)
 
     val provider = settings.activeProvider
     val codingScene = Scenes.usesAgent(settings.useScene)
-    val ctxInsight = ctxSnapshot?.takeIf { it.conversationId == conversation?.id }?.insight
+    val activeModelName = remember(provider, conversation?.model) {
+        val m = conversation?.model?.ifBlank { provider?.defaultModel.orEmpty() }.orEmpty()
+        m.ifBlank { provider?.name.orEmpty() }
+    }
 
     var showModelPicker by remember { mutableStateOf(false) }
     var showAgentDialog by remember { mutableStateOf(false) }
-    var showScenePicker by remember { mutableStateOf(false) }
-    var showContext by remember { mutableStateOf(false) }
-    var showMoreActions by remember { mutableStateOf(false) }
+    var actionTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var pendingDelete by remember { mutableStateOf<ChatMessage?>(null) }
-    /** 正在编辑的那条提问。非空时弹出编辑框 */
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
 
     val turns = remember(messages) { groupMessages(messages) }
 
-    // 首次进入：自动打开最近一个会话
+    // 流式生成状态直接汇报给全局弧顶 TimeText，不抢占表盘阅读区
+    M3eReportTimeStatus(
+        status = if (streaming) {
+            if (tps > 0) "$tps t/s" else s.generating
+        } else {
+            null
+        },
+    )
+
+    // 首次进入自动打开最近会话
     LaunchedEffect(Unit) {
         if (engine.conversation.value == null) {
             container.conversationStore.index().firstOrNull()?.let { engine.open(it.id) }
         }
     }
 
-    // 把「只有界面能做」的动作接上：open_screen / open_file / minimize
+    // 接通 Agent UI 动作回调
     DisposableEffect(Unit) {
         container.uiActions.previewFile = { path -> nav.push(Screen.WorkspacePreview(path)) }
         container.uiActions.openScreen = { key -> openScreen(nav, key) }
@@ -181,7 +189,6 @@ fun M3eChatScreen(
         }
     }
 
-    // 生成期间保持亮屏
     LaunchedEffect(streaming, settings.keepScreenOn) {
         activityView.keepScreenOn = streaming && settings.keepScreenOn
     }
@@ -201,216 +208,286 @@ fun M3eChatScreen(
     }
 
     val hasArtifact = remember(messages) {
-        messages.any { msg -> msg.toolCalls.any { it.name == "build_project" && it.status == com.dshwatch.domain.model.ToolStatus.SUCCESS } }
+        messages.any { msg -> msg.toolCalls.any { it.name == "build_project" && it.status == ToolStatus.SUCCESS } }
     }
 
-    M3eScaffold(
-        // 空会话不显示标题：空态自己已经说了「开始一段 vibe coding」，
-        // 再加一行「新对话」是同义重复，而手表一屏只有 200dp 的内容高度。
-        title = if (messages.isEmpty()) "" else conversation?.displayTitle ?: s.appName,
-        stackedBar = true,
-        onBack = null,
-        // 列表 state 交给骨架：时间文字随上滑淡出、右侧指示器跟着走
+    M3eScreenScaffold(
         listState = listState,
-        actions = {
-            val tap: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit) -> Unit =
-                { icon, desc, onClick ->
-                    M3eIconTap(
-                        icon = icon,
-                        contentDescription = desc,
-                        onClick = onClick,
-                    )
-                }
-            tap(Icons.Outlined.History, s.navSessions) { nav.push(Screen.Sessions) }
-            if (codingScene) {
-                tap(Icons.Outlined.Add, s.newChat) {
-                    scope.launch { engine.newConversation(settings, scene = Scenes.CODING) }
-                }
-            }
-            // Wear 顶栏最多保留三颗 48dp 触控目标，其余动作进入溢出菜单。
-            // 这样不会为了塞下功能而把命中区缩到 36dp。
-            tap(Icons.Outlined.MoreVert, "更多操作") { showMoreActions = true }
-        },
-        bottomOverlay = true,
-        horizontalInset = 0.dp,
-        bottom = {
-            /*
-             * 底部只有一颗按钮，语义随状态变。
-             *
-             * 生成中变成「停止」而不是「输入」：这一屏上用户最可能要做的
-             * 就是叫停 —— 尤其在表上等了几十秒之后。保持同一位置，
-             * 拇指已经在那儿了。
-             */
-            if (streaming) {
-                M3eFab(
+        edgeButton = {
+            when {
+                provider == null -> M3eEdgeButton(
+                    text = s.addProvider,
+                    icon = Icons.Filled.Add,
+                    buttonSize = EdgeButtonSize.Small,
+                    onClick = { nav.push(Screen.Providers) },
+                )
+
+                streaming -> M3eEdgeButton(
+                    text = s.stop,
                     icon = Icons.Filled.Stop,
-                    contentDescription = s.stop,
                     danger = true,
+                    buttonSize = EdgeButtonSize.Small,
                     onClick = { engine.stop() },
                 )
-            } else {
-                M3eFab(
+
+                else -> M3eEdgeButton(
+                    text = s.inputHint,
                     icon = Icons.Outlined.Keyboard,
-                    contentDescription = s.inputHint,
+                    buttonSize = EdgeButtonSize.Small,
                     onClick = { nav.push(Screen.Input()) },
                 )
             }
         },
     ) {
         if (provider == null) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "还没有配置供应商",
-                    style = W3.typography.titleSmall,
-                    color = W3.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(10.dp))
-                M3eFab(
-                    icon = Icons.Filled.Add,
-                    contentDescription = s.addProvider,
-                    onClick = { nav.push(Screen.Providers) },
-                )
+            M3eList(state = listState, modifier = Modifier.fillMaxSize(), hasEdgeButton = true) {
+                header(title = s.appName, subtitle = "Material 3 Expressive")
+                item(key = "__no_provider__") {
+                    M3eEmptyState(
+                        title = "还没有配置供应商",
+                        hint = "点击下方按钮添加供应商，或向左滑进入设置",
+                        icon = Icons.Outlined.SmartToy,
+                    )
+                }
             }
-            return@M3eScaffold
+            return@M3eScreenScaffold
         }
 
         if (messages.isEmpty()) {
-            M3eList(state = listState, modifier = Modifier.weight(1f)) {
-                item(key = "__empty__") {
-                    M3eEmptyState(
-                        title = if (codingScene) s.chatEmptyTitle else s.roleplayEmptyTitle,
-                        hint = if (codingScene) s.chatEmptyHint else s.roleplayEmptyHint,
+            M3eList(state = listState, modifier = Modifier.fillMaxSize(), hasEdgeButton = true) {
+                header(
+                    title = if (codingScene) s.chatEmptyTitle else s.roleplayEmptyTitle,
+                    subtitle = activeModelName.ifBlank { null },
+                )
+                banner?.let { b ->
+                    item(key = "__empty_banner__") {
+                        M3eBannerCard(text = b.text, onDismiss = { engine.dismissBanner() })
+                    }
+                }
+                item(key = "__welcome_controls__") {
+                    M3eTextActionGroup(
+                        actions = buildList {
+                            add(
+                                M3eTextAction(
+                                    label = activeModelName.take(10).ifBlank { s.switchModel },
+                                    icon = Icons.Outlined.Tune,
+                                    primary = true,
+                                    onClick = { showModelPicker = true },
+                                ),
+                            )
+                            if (codingScene) {
+                                add(
+                                    M3eTextAction(
+                                        label = settings.agentMode.label,
+                                        icon = Icons.Outlined.AutoAwesome,
+                                        primary = settings.agentMode != AgentMode.OFF,
+                                        onClick = { showAgentDialog = true },
+                                    ),
+                                )
+                            }
+                        },
                     )
                 }
                 if (settings.biliEnabled && codingScene) {
-                    item(key = "__bili__") {
-                        M3eChip(
+                    nativeItem(key = "__bili__") { mod, tf ->
+                        M3eTonalButton(
                             text = "刷一轮 B站",
+                            subtitle = "按关注关键词挑好片写日报",
+                            icon = Icons.Outlined.Videocam,
+                            modifier = mod,
+                            transformation = tf,
                             onClick = {
                                 engine.send(
                                     "刷一轮 B站：按我关注的关键词挑几条真正值得看的，读字幕判断，" +
-                                        "把挑中的写进今天的日报"
+                                        "把挑中的写进今天的日报",
                                 )
                             },
                         )
                     }
                 }
-            }
-            return@M3eScaffold
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            M3eList(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 28.dp),
-            ) {
-                /*
-                 * 顶部信息条：模型与 Agent 两张 Chip。
-                 *
-                 * 作为列表第一项而不是钉在顶上 —— 钉住时它要占掉 30dp 固定高度，
-                 * 而手表正文只有 180dp 左右。滚走之后想看再翻回顶部即可。
-                 */
-                item(key = "__info__") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            M3eChip(
-                                text = provider.let { p ->
-                                    val model = conversation?.model?.ifBlank { p.defaultModel }.orEmpty()
-                                    if (model.isBlank()) p.name else model
-                                },
-                                selected = true,
-                                onClick = { showModelPicker = true },
-                            )
-                            if (codingScene) {
-                                M3eChip(
-                                    text = settings.agentMode.label,
-                                    selected = settings.agentMode != AgentMode.OFF,
-                                    onClick = { showAgentDialog = true },
-                                )
-                            }
-                        }
-                        if (streaming) {
-                            Text(
-                                text = if (tps <= 0) s.generating else "$tps t/s",
-                                style = W3.typography.labelSmall,
-                                color = W3.colorScheme.secondary,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 2.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
-                        }
-                        banner?.let { b ->
-                            Spacer(Modifier.height(4.dp))
-                            BannerStrip(text = b.text, onDismiss = { engine.dismissBanner() })
-                        }
-                        if (hasArtifact) {
-                            Spacer(Modifier.height(4.dp))
-                            M3eChip(
-                                text = s.navWorkspace,
-                                selected = true,
-                                onClick = { nav.push(Screen.Workspace) },
-                            )
-                        }
+                item(key = "__gesture_hint__") {
+                    M3eStaticSurface {
+                        Text(
+                            text = "右滑中枢切换会话 · 左滑直达设置",
+                            style = W3.typography.labelSmall,
+                            color = W3.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
                     }
                 }
+            }
+            return@M3eScreenScaffold
+        }
 
-                items(turns.size, key = { turns[it].key }) { index ->
-                    val turn = turns[index]
-                    val isLast = index == turns.lastIndex
-                    val msgs = turn.messages
-                    val last = msgs.last()
-                    val isLive = live.messageId == last.id
-                    M3eTurn(
-                        messages = msgs,
-                        live = if (isLive) live else null,
-                        settings = settings,
-                        showWork = codingScene,
-                        canPick = isLast,
-                        onChoose = { c -> if (c.custom) nav.push(Screen.Input()) else engine.send(c.raw) },
-                        onCopy = { text ->
-                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-                        },
-                        onRegenerate = { engine.regenerate(last.id) },
-                        onContinue = { engine.continueGeneration(last.id) },
-                        onSwitchVersion = { i -> engine.switchVersion(last.id, i) },
-                        onEdit = { editing = msgs.first() },
-                        onDelete = { pendingDelete = last },
-                        container = container,
-                        onOpenArtifact = { path -> nav.push(Screen.WorkspacePreview(path)) },
-                        onExportArtifact = { path ->
-                            val result = shareFile(context, container.workspaceStore.resolveForUi(path))
-                            if (result is ShareResult.Fail) {
-                                android.widget.Toast.makeText(context, result.reason, android.widget.Toast.LENGTH_LONG).show()
+        M3eList(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            hasEdgeButton = true,
+        ) {
+            // 列表首项：滚走式会话头 + 模型/Agent 快捷组（阅读最新消息时不占固定高度）
+            item(key = "__info__") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = conversation?.displayTitle ?: s.appName,
+                            style = W3.typography.titleSmall,
+                            color = W3.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    M3eTextActionGroup(
+                        actions = buildList {
+                            add(
+                                M3eTextAction(
+                                    label = activeModelName.take(10).ifBlank { s.switchModel },
+                                    icon = Icons.Outlined.Tune,
+                                    primary = true,
+                                    onClick = { showModelPicker = true },
+                                ),
+                            )
+                            if (codingScene) {
+                                add(
+                                    M3eTextAction(
+                                        label = settings.agentMode.label,
+                                        icon = Icons.Outlined.AutoAwesome,
+                                        primary = settings.agentMode != AgentMode.OFF,
+                                        onClick = { showAgentDialog = true },
+                                    ),
+                                )
                             }
                         },
-                        onOpenHtml = { html -> nav.push(Screen.HtmlView(html)) },
-                        onScrollBy = { d -> listState.dispatchRawDelta(d) },
                     )
+                    banner?.let { b ->
+                        M3eBannerCard(text = b.text, onDismiss = { engine.dismissBanner() })
+                    }
+                    if (hasArtifact) {
+                        M3eTonalButton(
+                            text = s.navWorkspace,
+                            icon = Icons.Outlined.FolderOpen,
+                            onClick = { nav.push(Screen.Workspace) },
+                        )
+                    }
                 }
-
-                item(key = "__tail__") { Spacer(Modifier.height(56.dp)) }
             }
+
+            items(turns.size, key = { turns[it].key }) { index ->
+                val turn = turns[index]
+                val isLast = index == turns.lastIndex
+                val msgs = turn.messages
+                val last = msgs.last()
+                val isLive = live.messageId == last.id
+                M3eTurn(
+                    messages = msgs,
+                    live = if (isLive) live else null,
+                    settings = settings,
+                    showWork = codingScene,
+                    canPick = isLast,
+                    onChoose = { c -> if (c.custom) nav.push(Screen.Input()) else engine.send(c.raw) },
+                    onOpenActions = { body ->
+                        actionTarget = MessageActionTarget(
+                            first = msgs.first(),
+                            last = last,
+                            isUser = msgs.first().role == Role.USER,
+                            body = body,
+                        )
+                    },
+                    onSwitchVersion = { i -> engine.switchVersion(last.id, i) },
+                    container = container,
+                    onOpenArtifact = { path -> nav.push(Screen.WorkspacePreview(path)) },
+                    onExportArtifact = { path ->
+                        val result = shareFile(context, container.workspaceStore.resolveForUi(path))
+                        if (result is ShareResult.Fail) {
+                            android.widget.Toast.makeText(context, result.reason, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onOpenHtml = { html -> nav.push(Screen.HtmlView(html)) },
+                    onScrollBy = { d -> listState.dispatchRawDelta(d) },
+                )
+            }
+
+            item(key = "__tail__") { Spacer(Modifier.height(4.dp)) }
         }
     }
 
-    // ---------------- 弹窗 ----------------
+    // ---------------- 全屏 M3E 弹窗 ----------------
+
+    actionTarget?.let { target ->
+        M3eActionSheetDialog(
+            title = if (target.isUser) "我的消息" else "DSH 回复",
+            subtitle = Fmt.preview(target.body, 40),
+            onDismiss = { actionTarget = null },
+            actions = buildList {
+                add(
+                    M3eSheetAction(
+                        title = s.copy,
+                        icon = Icons.Outlined.ContentCopy,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(target.body))
+                            actionTarget = null
+                        },
+                    ),
+                )
+                if (target.isUser) {
+                    add(
+                        M3eSheetAction(
+                            title = "编辑并重答",
+                            icon = Icons.Outlined.Edit,
+                            onClick = {
+                                actionTarget = null
+                                editing = target.first
+                            },
+                        ),
+                    )
+                } else {
+                    add(
+                        M3eSheetAction(
+                            title = s.regenerate,
+                            icon = Icons.Outlined.Refresh,
+                            onClick = {
+                                actionTarget = null
+                                engine.regenerate(target.last.id)
+                            },
+                        ),
+                    )
+                    add(
+                        M3eSheetAction(
+                            title = "继续生成",
+                            icon = Icons.Outlined.PlayArrow,
+                            onClick = {
+                                actionTarget = null
+                                engine.continueGeneration(target.last.id)
+                            },
+                        ),
+                    )
+                }
+                add(
+                    M3eSheetAction(
+                        title = s.delete,
+                        icon = Icons.Outlined.DeleteOutline,
+                        danger = true,
+                        onClick = {
+                            actionTarget = null
+                            pendingDelete = target.last
+                        },
+                    ),
+                )
+            },
+        )
+    }
 
     editing?.let { target ->
         M3eEditPromptDialog(
             initial = target.content,
             onConfirm = { text ->
                 editing = null
-                // 一字未改就别重跑了 —— 那是白花一次请求，还会平白多一个版本
                 if (text != target.content) {
                     scope.launch { engine.editMessage(target.id, text) }
                 }
@@ -450,112 +527,42 @@ fun M3eChatScreen(
     }
 
     if (showModelPicker) {
-        M3eDialog(
-            onDismissRequest = { showModelPicker = false },
+        val models = provider?.models.orEmpty().take(16)
+        M3eActionSheetDialog(
             title = s.switchModel,
-            content = {
-                if (provider?.models.isNullOrEmpty()) {
-                    Text(s.none, style = W3.typography.bodySmall)
-                } else {
-                    provider?.models.orEmpty().take(12).forEach { model ->
-                        M3eDialogRow(
-                            title = model,
-                            selected = model == conversation?.model,
-                            onClick = {
-                                showModelPicker = false
-                                scope.launch { engine.overrideModel(model) }
-                            },
-                        )
-                    }
-                }
-            },
-            buttons = { M3eDialogButton(s.cancel) { showModelPicker = false } },
-        )
-    }
-
-    if (showMoreActions) {
-        M3eDialog(
-            onDismissRequest = { showMoreActions = false },
-            title = "更多操作",
-            content = {
-                if (codingScene) {
-                    M3eDialogRow(
-                        title = "切换模式",
-                        subtitle = settings.useScene,
+            subtitle = provider?.name,
+            onDismiss = { showModelPicker = false },
+            actions = if (models.isEmpty()) {
+                listOf(
+                    M3eSheetAction(
+                        title = s.none,
+                        enabled = false,
+                        onClick = { showModelPicker = false },
+                    ),
+                )
+            } else {
+                models.map { model ->
+                    M3eSheetAction(
+                        title = model,
+                        selected = model == activeModelName,
                         onClick = {
-                            showMoreActions = false
-                            showScenePicker = true
+                            showModelPicker = false
+                            scope.launch { engine.overrideModel(model) }
                         },
                     )
                 }
-                M3eDialogRow(
-                    title = s.ctxTitle,
-                    onClick = {
-                        showMoreActions = false
-                        showContext = true
-                    },
-                )
-                M3eDialogRow(
-                    title = s.navSettings,
-                    onClick = {
-                        showMoreActions = false
-                        nav.push(Screen.Settings)
-                    },
-                )
             },
-            buttons = { M3eDialogButton(s.cancel) { showMoreActions = false } },
         )
-    }
-
-    if (showScenePicker) {
-        ScenePickerDialog(
-            current = settings.useScene,
-            onPick = { id ->
-                showScenePicker = false
-                if (id == Scenes.of(settings.useScene)) return@ScenePickerDialog
-                scope.launch { container.settingsRepo.update { it.copy(useScene = id) } }
-                when (id) {
-                    Scenes.TAVERN -> { nav.popToRoot(); nav.push(Screen.TavernHome) }
-                    Scenes.WRITING -> { nav.popToRoot(); nav.push(Screen.WritingHome) }
-                    else -> nav.popToRoot()
-                }
-            },
-            onDismiss = { showScenePicker = false },
-        )
-    }
-
-    if (showContext) {
-        val snapshot = ctxInsight
-        if (snapshot != null) {
-            ContextUsageDialog(insight = snapshot, onDismiss = { showContext = false })
-        } else {
-            GlassDialog(
-                onDismissRequest = { showContext = false },
-                title = s.ctxTitle,
-                content = {
-                    Text(
-                        text = if (messages.isEmpty()) {
-                            s.ctxEmpty
-                        } else {
-                            "这条会话的上下文构成会在下一次发送时计算"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                buttons = { GlassDialogButton(s.close, onClick = { showContext = false }) },
-            )
-        }
     }
 }
 
-/**
- * 一个回合：可能是一条消息，也可能是 Agent 的多步合并。
- *
- * 多步时只画一张卡：连续助手消息在 `groupMessages` 里已经合并，
- * 这里再把各步的工具调用拼起来交给同一个工作块 —— 前端因此只出现
- * 「一条回答 + 一个工作流程」，而不是每步一张卡。
- */
+private data class MessageActionTarget(
+    val first: ChatMessage,
+    val last: ChatMessage,
+    val isUser: Boolean,
+    val body: String,
+)
+
 @Composable
 private fun M3eTurn(
     messages: List<ChatMessage>,
@@ -564,12 +571,8 @@ private fun M3eTurn(
     showWork: Boolean,
     canPick: Boolean,
     onChoose: (Choices.Choice) -> Unit,
-    onCopy: (String) -> Unit,
-    onRegenerate: () -> Unit,
-    onContinue: () -> Unit,
+    onOpenActions: (String) -> Unit,
     onSwitchVersion: (Int) -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
     container: AppContainer,
     onOpenArtifact: (String) -> Unit,
     onExportArtifact: (String) -> Unit,
@@ -584,21 +587,9 @@ private fun M3eTurn(
     val body = assistantBodyOf(messages, live)
     val reasoning = live?.reasoning ?: last.reasoning
 
-    // 编程场景才画思维链 / 工具卡；酒馆里那些是噪音
     val allCalls = if (showWork) messages.flatMap { it.toolCalls } else emptyList()
     val showsWork = showWork && !isUser && (allCalls.isNotEmpty() || (settings.showReasoning && reasoning.isNotBlank()))
 
-    /*
-     * 正文的三层解析，顺序不能变。
-     *
-     * 1. **整段 HTML 文档**：不当作正文渲染（221dp 宽里缩一个网页没法看），
-     *    只留一张入口卡，点开全屏。流式期间不扫 —— 每个字跑一次正则，
-     *    在表上直接就是掉帧。
-     * 2. **```panel 围栏**：抽成原生面板。流式期间半截围栏还没闭合，解析没有意义。
-     * 3. **尾部 A/B/C 选项**：拆成按钮，正文只留前面那段。
-     *
-     * 三层都做完之后的才是"正文"。
-     */
     val htmlDoc = remember(body, isStreaming) {
         if (isStreaming) null else com.dshwatch.ui.html.HtmlBlocks.findRenderable(body)
     }
@@ -613,6 +604,8 @@ private fun M3eTurn(
         mutableStateOf<com.dshwatch.domain.model.MediaRef?>(null)
     }
 
+    val canAct = !isStreaming && body.isNotBlank()
+
     M3eMessageCard(
         isUser = isUser,
         label = if (isUser) "我" else "DSH",
@@ -625,6 +618,7 @@ private fun M3eTurn(
             last.status == MessageStatus.STOPPED -> LocalStrings.current.stopped
             else -> ""
         },
+        onMore = if (canAct) ({ onOpenActions(body) }) else null,
     ) {
         if (showsWork) {
             AgentWorkBlock(
@@ -644,12 +638,16 @@ private fun M3eTurn(
         }
 
         if (first.attachments.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 first.attachments.forEach { att ->
                     Text(
-                        text = "📄 ${att.name} · ${att.summary()}",
+                        text = "${att.name} · ${att.summary()}",
                         style = W3.typography.labelSmall,
-                        color = if (att.ok) W3.colorScheme.primary else W3.colorScheme.error,
+                        color = if (att.ok) {
+                            if (isUser) W3.colorScheme.onPrimaryContainer else W3.colorScheme.primary
+                        } else {
+                            W3.colorScheme.error
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -699,26 +697,12 @@ private fun M3eTurn(
         }
 
         if (!isStreaming && last.hasVersions) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             M3eVersionBar(
                 index = last.versionIndex,
                 total = last.versions.size,
                 onPick = onSwitchVersion,
             )
-        }
-
-        if (!isStreaming && bodyText.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                M3eCardAction(LocalStrings.current.copy) { onCopy(body) }
-                if (isUser) {
-                    M3eCardAction("编辑") { onEdit() }
-                } else {
-                    M3eCardAction(LocalStrings.current.regenerate) { onRegenerate() }
-                    M3eCardAction("续写") { onContinue() }
-                    M3eCardAction(LocalStrings.current.delete) { onDelete() }
-                }
-            }
         }
 
         viewingMedia?.let { ref ->
@@ -728,10 +712,10 @@ private fun M3eTurn(
 }
 
 /**
- * 一条消息的卡片。
+ * Wear OS M3E 全宽表达性消息卡片。
  *
- * 说话人靠**容器色**区分，不靠左右对齐 —— 手表屏宽经不起两侧留白。
- * 用户消息用 `primaryContainer`（跟着种子色走），助手用默认容器色。
+ * 靠色板语义（用户 `primaryContainer` vs 助手 `surfaceContainerHigh`）区分说话人，
+ * 右上角提供轻盈的圆形「…」按钮呼出 52dp 大触控区操作表，阅读区零杂乱文字按钮行。
  */
 @Composable
 private fun M3eMessageCard(
@@ -741,40 +725,55 @@ private fun M3eMessageCard(
     streamingLabel: String,
     stepIndex: Int,
     errorText: String,
+    onMore: (() -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    /*
-     * 容器用 StaticSurface 而不是 `Card`。
-     *
-     * Wear 的 `Card` **只有带 `onClick` 的重载** —— 传一个空 lambda 虽然能编译，
-     * 但会给整块卡片挂上涟漪与「可点」语义，读屏会念成按钮。消息卡不是按钮。
-     *
-     * 视觉上与 Card 完全一致：同样的 24dp 圆角、同样的容器色阶，只是不带交互。
-     */
+    val containerColor = if (isUser) W3.colorScheme.primaryContainer else W3.colorScheme.surfaceContainerHigh
+    val contentColor = if (isUser) W3.colorScheme.onPrimaryContainer else W3.colorScheme.onSurface
+    val metaColor = if (isUser) {
+        W3.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+    } else {
+        W3.colorScheme.onSurfaceVariant
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                if (isUser) W3.colorScheme.primaryContainer else W3.colorScheme.surfaceContainerHigh
-            )
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+            .clip(M3eWearTokens.cardShape)
+            .background(containerColor)
+            .then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier)
+            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (isUser) Icons.Outlined.Person else Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = metaColor,
+            )
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
                 style = W3.typography.labelSmall,
-                color = W3.colorScheme.onSurfaceVariant,
+                color = metaColor,
             )
             if (stepIndex > 0) {
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "第 $stepIndex 步",
+                    text = "· 第 $stepIndex 步",
                     style = W3.typography.labelSmall,
-                    color = W3.colorScheme.outline,
+                    color = metaColor,
                 )
             }
             if (streaming) {
+                Spacer(Modifier.width(6.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 2.dp,
+                )
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = streamingLabel,
@@ -782,27 +781,22 @@ private fun M3eMessageCard(
                     color = W3.colorScheme.secondary,
                 )
             }
+            Spacer(Modifier.weight(1f))
+            if (onMore != null) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreHoriz,
+                    contentDescription = "更多操作",
+                    modifier = Modifier.size(18.dp),
+                    tint = metaColor,
+                )
+            }
         }
-        Spacer(Modifier.height(3.dp))
-        /*
-         * 正文色跟着卡片底色走，而不是写死 `onSurface`。
-         *
-         * 用户消息的底是 `primaryContainer`，正文若还用 `onSurface`，
-         * 换一个深色种子就会变成「深底深字」—— 这一条在经典页踩过一次。
-         */
-        CompositionLocalProvider(
-            LocalContentColor provides if (isUser) {
-                W3.colorScheme.onPrimaryContainer
-            } else {
-                W3.colorScheme.onSurface
-            },
-        ) {
-            // 再包一层 Column 是为了拿到 ColumnScope：content 的 receiver 是它，
-            // 而 CompositionLocalProvider 的槽没有 receiver。
-            Column { content() }
+        Spacer(Modifier.height(5.dp))
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Column(content = content)
         }
         if (errorText.isNotBlank()) {
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = errorText,
                 style = W3.typography.labelSmall,
@@ -812,63 +806,42 @@ private fun M3eMessageCard(
     }
 }
 
-/** 卡片内的小动作：一行文字，48dp 命中区由 TextButton 给 */
-@Composable
-private fun M3eCardAction(text: String, onClick: () -> Unit) {
-    androidx.wear.compose.material3.TextButton(
-        onClick = onClick,
-        modifier = Modifier.heightIn(min = 32.dp),
-    ) {
-        Text(text = text, style = W3.typography.labelSmall, maxLines = 1)
-    }
-}
-
-/**
- * 版本切换条：`‹ 2 / 3 ›`。
- *
- * 不套胶囊背景：消息卡本身已经有了底色，再加一层会变成「卡里还有一张卡」。
- * 手表上这两颗箭头不需要更大的命中区 —— TextButton 自带 32dp 最小高度，
- * 左右各 24dp 的默认内边距把它们撑得足够宽了。
- *
- * 到头的方向不隐藏而是禁用：位置固定，用户不会因为「箭头消失」而以为这版没有历史。
- */
+/** 版本切换器：胶囊微条，支持弹性形变 */
 @Composable
 private fun M3eVersionBar(index: Int, total: Int, onPick: (Int) -> Unit) {
     Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(W3.colorScheme.surfaceContainer)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        androidx.wear.compose.material3.TextButton(
+        FilledTonalIconButton(
             onClick = { if (index > 0) onPick(index - 1) },
             enabled = index > 0,
-            modifier = Modifier.heightIn(min = 32.dp),
+            modifier = Modifier.size(32.dp),
+            shapes = IconButtonDefaults.animatedShapes(),
         ) {
-            Text(text = "‹", style = W3.typography.labelSmall, maxLines = 1)
+            Icon(Icons.Filled.ChevronLeft, contentDescription = "上一版本", modifier = Modifier.size(18.dp))
         }
         Text(
             text = "${index + 1} / $total",
             style = W3.typography.labelSmall,
             color = W3.colorScheme.primary,
-            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp),
         )
-        androidx.wear.compose.material3.TextButton(
+        FilledTonalIconButton(
             onClick = { if (index < total - 1) onPick(index + 1) },
             enabled = index < total - 1,
-            modifier = Modifier.heightIn(min = 32.dp),
+            modifier = Modifier.size(32.dp),
+            shapes = IconButtonDefaults.animatedShapes(),
         ) {
-            Text(text = "›", style = W3.typography.labelSmall, maxLines = 1)
+            Icon(Icons.Filled.ChevronRight, contentDescription = "下一版本", modifier = Modifier.size(18.dp))
         }
     }
 }
 
-/**
- * 编辑已发出的提问。
- *
- * 用对话框而不是跳输入页：输入页的语义是「发一条新消息」，从那里回来
- * 还得再判断是新增还是替换；而编辑只改一段已有文字，改完原地重跑最直接。
- *
- * 手表键盘会盖掉下半屏，所以正文只给 3 行 —— 再多用户也看不见自己在打什么。
- */
 @Composable
 private fun M3eEditPromptDialog(
     initial: String,
@@ -880,9 +853,8 @@ private fun M3eEditPromptDialog(
     M3eDialog(
         onDismissRequest = onDismiss,
         title = "编辑这条提问",
-        maxContentHeight = 240,
         content = {
-            androidx.compose.material3.OutlinedTextField(
+            OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -890,7 +862,7 @@ private fun M3eEditPromptDialog(
                 minLines = 3,
                 maxLines = 4,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "改完会重新回答，这条之后的对话会被清掉。",
                 style = W3.typography.labelSmall,
@@ -907,37 +879,30 @@ private fun M3eEditPromptDialog(
     )
 }
 
-/** 错误提示条：一条窄卡片，右侧「关闭」 */
 @Composable
-private fun BannerStrip(text: String, onDismiss: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(W3.colorScheme.errorContainer)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+private fun M3eBannerCard(text: String, onDismiss: () -> Unit) {
+    FilledTonalButton(
+        onClick = onDismiss,
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = W3.colorScheme.errorContainer,
+            contentColor = W3.colorScheme.onErrorContainer,
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        label = {
             Text(
                 text = text,
                 style = W3.typography.labelSmall,
-                color = W3.colorScheme.onErrorContainer,
-                modifier = Modifier.weight(1f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            M3eCardAction(LocalStrings.current.close, onDismiss)
-        }
-    }
-}
-
-/** 对话框底部的取消，统一 48dp 高度 */
-@Composable
-private fun M3eDialogButton(text: String, onClick: () -> Unit) {
-    androidx.wear.compose.material3.TextButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(text = text, style = W3.typography.labelLarge, maxLines = 1)
-    }
+        },
+        secondaryLabel = {
+            Text(
+                text = "轻按关闭",
+                style = W3.typography.labelSmall,
+                maxLines = 1,
+            )
+        },
+    )
 }

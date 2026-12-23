@@ -160,31 +160,30 @@ fun AppRoot(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        com.dshwatch.ui.nav.ExpansionHost(
-            nav = nav,
-            // LocalPerf 由主题层注入，已经综合了设备档位和用户选的性能模式
-            reducedMotion = !perfNow.enableAnimations,
-        ) { page ->
-            // resetKey 传 page：页面一换，宿主立刻把模糊清零。
-            //
-            // 不传的后果很具体：弹窗关闭后闸要 160ms 才淡出，用户在这期间返回上一页，
-            // 新页面就带着上一页的模糊进来 —— 表现为「点进去只有一片糊，内容看不见」。
-            // 光靠弹窗自己的 onDispose 管不到「页面换了」这件事。
-            com.dshwatch.ui.components.GlassBackdropHost(resetKey = page) {
-                // M3E 先分派：命中的页面走独立实现（结构不同，不只是配色不同）。
-                // 没命中的回落到下面的经典分支 —— 它们的控件层已经按 M3E 分派，
-                // 不会出现"两套视觉硬拼在一起"。
-                if (com.dshwatch.ui.theme.isM3eUi &&
-                    com.dshwatch.ui.m3e.M3ePage(
-                        page = page,
-                        container = container,
-                        settings = settings,
-                        nav = nav,
-                    )
-                ) {
-                    return@GlassBackdropHost
+        if (com.dshwatch.ui.theme.isM3eUi) {
+            // M3E 模式完全交由 Wear OS Material 3 Expressive 根宿主接管：
+            // 全局唯一 AppScaffold + 三屏 HorizontalPagerScaffold + 次级页 SwipeToDismissBox，
+            // 不再复用经典页的 ExpansionHost / 顶栏布局。
+            com.dshwatch.ui.m3e.M3eAppRoot(
+                container = container,
+                settings = settings,
+                profile = profile,
+                nav = nav,
+            )
+        } else {
+            com.dshwatch.ui.nav.ExpansionHost(
+                nav = nav,
+                // LocalPerf 由主题层注入，已经综合了设备档位和用户选的性能模式
+                reducedMotion = !perfNow.enableAnimations,
+            ) { page ->
+                // resetKey 传 page：页面一换，宿主立刻把模糊清零。
+                //
+                // 不传的后果很具体：弹窗关闭后闸要 160ms 才淡出，用户在这期间返回上一页，
+                // 新页面就带着上一页的模糊进来 —— 表现为「点进去只有一片糊，内容看不见」。
+                // 光靠弹窗自己的 onDispose 管不到「页面换了」这件事。
+                com.dshwatch.ui.components.GlassBackdropHost(resetKey = page) {
+                    ScreenHost(page = page, container = container, settings = settings, profile = profile, nav = nav)
                 }
-                ScreenHost(page = page, container = container, settings = settings, profile = profile, nav = nav)
             }
         }
 

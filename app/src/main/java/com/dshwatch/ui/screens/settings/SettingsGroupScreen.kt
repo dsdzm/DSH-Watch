@@ -241,15 +241,17 @@ fun SettingsGroupScreen(
     }
 
     if (com.dshwatch.ui.theme.isM3eUi) {
+        val m3eScroll = rememberScrollState()
         com.dshwatch.ui.m3e.M3eScaffold(
             title = SettingsGroups.title(groupId, s),
             onBack = { nav.pop() },
+            scrollState = m3eScroll,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 12.dp),
+                    .wearVerticalScroll(m3eScroll)
+                    .padding(top = 6.dp, bottom = 36.dp),
                 content = groupContent,
             )
         }
