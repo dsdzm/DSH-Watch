@@ -240,14 +240,7 @@ POST ?a=register ?a=login ?a=logout ?a=me ?a=submit ?a=like ?a=comment
 
 ### 5.2 推送节奏（硬约束）
 
-GitHub 账号曾因推送过于频繁被封过。**源码每 5 次 beta 才 push 一次**，
-beta Release 每版都发（`publish_update.py` 只调 Release API，不算推送）。
-
-- 计数：`git log -1 origin/main -- app/build.gradle.kts` 取远端 versionCode，
-  与本地当前值相减，**差到 5 才推**。
-- 断点：`git log --oneline origin/main..HEAD` 看攒了几条。
-- **当前基线：远端 179**（2026-12-04 同步，175–179 已在远端）。计数 0 / 5，
-  下一个该推的点是 `versionCode 184`。
+每次完成 Android 功能或修复后，都要出签名包、推送源码并发布对应的 GitHub 测试版。每版合并推送一次，发布前核对远端主分支，避免覆盖其他提交。
 
 ### 5.3 beta 发布清单
 
@@ -256,8 +249,8 @@ beta Release 每版都发（`publish_update.py` 只调 Release API，不算推�
 3. `./gradlew :app:testDebugUnitTest` —— 全绿才继续，没有例外
 4. `./gradlew :app:assembleRelease`
 5. 校验产物（见 §5.5）
-6. `python3 tools/publish_update.py <apk> --beta --notes "..."`（可多个 `--notes`）
-7. 本地 commit；若到了第 5 次 → `git push`
+6. 提交并推送源码，核对远端 `main` 与本地提交一致
+7. 发布 GitHub 预发布版，核对标签指向该提交，检查远端 APK 大小与 SHA-256
 
 ### 5.4 正式版发布清单
 
@@ -358,7 +351,6 @@ browser 与 OkHttp 跟随 301 时会把 POST 改写成 GET —— 旧版（≤ b
 - 版本：`1.24.2-beta.30`（versionCode 180），测试通道已发
 - 线上：`?a=stats` → 2 卡 / 4 用户 / 0 待处理举报
 - 单测：见 `./gradlew :app:testDebugUnitTest`（每版都会加用例，别记死数字）
-- **推送计数：0 / 5**。远端基线 `versionCode 179` / `1.24.2-beta.29`。
   上一个五轮（175→179）已在远端。
 
 ### 7.2 待办
@@ -366,7 +358,7 @@ browser 与 OkHttp 跟随 301 时会把 POST 改写成 GET —— 旧版（≤ b
 | 事项 | 触发条件 | 说明 |
 |---|---|---|
 | 证书续期 | 2027-02-26 前 | 见 §6.1 |
-| 源码推送 | 攒满 5 次 beta | 见 §5.2 |
+| 源码推送 | 每版推送 | 见 §5.2 |
 | 观察旧版反馈 | 持续 | 跳转已开，≤ beta.23 的客户端会失败，见 §6.2 |
 
 ### 7.3 暂停 / 未完成

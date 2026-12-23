@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.wear.compose.foundation.SwipeToDismissBoxState
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.SwipeToDismissBox
@@ -138,16 +137,15 @@ private fun M3eRootPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                M3ePagerPageContent(
-                    page = page,
-                    container = container,
-                    settings = settings,
-                    profile = profile,
-                    nav = nav,
-                    onJumpToMain = onJumpToMain,
-                )
-            }
+            // Wear AnimatedPage 会对方屏也应用整页圆形裁切，仅使用 Pager 的平移。
+            M3ePagerPageContent(
+                page = page,
+                container = container,
+                settings = settings,
+                profile = profile,
+                nav = nav,
+                onJumpToMain = onJumpToMain,
+            )
         }
     }
 }

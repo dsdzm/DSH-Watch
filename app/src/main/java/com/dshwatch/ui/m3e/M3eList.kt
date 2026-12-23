@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,7 @@ fun M3eList(
     transform: Boolean = true,
     content: M3eListScope.() -> Unit,
 ) {
+    val useTransform = transform && LocalConfiguration.current.isScreenRound
     val spec = rememberTransformationSpec()
     val rotary = RotaryScrollableDefaults.behavior(state)
     val resolvedPadding = contentPadding ?: M3eWearTokens.responsiveListPadding(hasEdgeButton = hasEdgeButton)
@@ -63,7 +65,7 @@ fun M3eList(
         horizontalAlignment = Alignment.CenterHorizontally,
         rotaryScrollableBehavior = rotary,
     ) {
-        M3eListScope(this, spec, transform).content()
+        M3eListScope(this, spec, useTransform).content()
     }
 }
 

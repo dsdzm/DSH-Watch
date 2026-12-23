@@ -1,7 +1,6 @@
 package com.dshwatch.ui.m3e.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -65,6 +65,7 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
+import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme as W3
 import androidx.wear.compose.material3.SurfaceTransformation
@@ -122,7 +123,7 @@ import kotlinx.coroutines.launch
  * - **无固定顶栏**：全屏留给对话消息流；流式速率直接上报给全局弧形 `TimeText`；
  * - **主操作贴底弧 (`EdgeButton`)**：闲置为「输入」、生成中平滑切换为红色「停止」、无供应商为「添加供应商」；
  * - **导航零图标栏**：在顶层三屏工作区中，向右滑直达「控制中枢 & 最近会话」、向左滑直达「系统设置」；
- * - **清爽阅读 + 全屏操作表**：消息卡内不再堆挤一排文字小按钮，点击卡片或「…」呼出 52dp 大按钮滚屏操作表。
+ * - **清爽阅读 + 全屏操作表**：仅点击消息右上角「…」呼出操作表。
  */
 @Composable
 fun M3eChatScreen(
@@ -326,6 +327,7 @@ fun M3eChatScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             hasEdgeButton = true,
+            transform = false,
         ) {
             // 列表首项：滚走式会话头 + 模型/Agent 快捷组（阅读最新消息时不占固定高度）
             item(key = "__info__") {
@@ -711,6 +713,18 @@ private fun M3eTurn(
     }
 }
 
+@Composable
+internal fun M3eMessageMenuButton(tint: Color, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(M3eWearTokens.compactTouchTarget)) {
+        Icon(
+            imageVector = Icons.Outlined.MoreHoriz,
+            contentDescription = "更多操作",
+            modifier = Modifier.size(20.dp),
+            tint = tint,
+        )
+    }
+}
+
 /**
  * Wear OS M3E 全宽表达性消息卡片。
  *
@@ -741,8 +755,7 @@ private fun M3eMessageCard(
             .fillMaxWidth()
             .clip(M3eWearTokens.cardShape)
             .background(containerColor)
-            .then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier)
-            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
+            .padding(start = 14.dp, end = 12.dp, top = if (onMore == null) 10.dp else 0.dp, bottom = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -783,15 +796,10 @@ private fun M3eMessageCard(
             }
             Spacer(Modifier.weight(1f))
             if (onMore != null) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreHoriz,
-                    contentDescription = "更多操作",
-                    modifier = Modifier.size(18.dp),
-                    tint = metaColor,
-                )
+                M3eMessageMenuButton(tint = metaColor, onClick = onMore)
             }
         }
-        Spacer(Modifier.height(5.dp))
+        if (onMore == null) Spacer(Modifier.height(5.dp))
         CompositionLocalProvider(LocalContentColor provides contentColor) {
             Column(content = content)
         }

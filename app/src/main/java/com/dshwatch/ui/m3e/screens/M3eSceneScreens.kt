@@ -1,7 +1,6 @@
 package com.dshwatch.ui.m3e.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,13 +24,11 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -83,7 +80,7 @@ import com.dshwatch.ui.m3e.rememberM3eListState
 import com.dshwatch.ui.markdown.MarkdownText
 import com.dshwatch.ui.nav.Screen
 import com.dshwatch.ui.nav.WatchNavigator
-import com.dshwatch.ui.screens.tavern.CardDetailSheet
+import com.dshwatch.ui.screens.tavern.CardDetailContent
 import com.dshwatch.util.Fmt
 import kotlinx.coroutines.launch
 
@@ -346,7 +343,9 @@ fun M3eRoleplayChatScreen(
     val ctxInsight = ctxSnapshot?.takeIf { it.conversationId == conversation?.id }?.insight
 
     var card by remember { mutableStateOf<RoleCard?>(null) }
-    var showInfo by remember { mutableStateOf(false) }
+    var showInfo by remember(conversation?.id) { mutableStateOf(false) }
+    val activeListState = if (showInfo) rememberM3eListState() else listState
+    androidx.activity.compose.BackHandler(enabled = showInfo) { showInfo = false }
     var memoryText by remember { mutableStateOf("") }
     var showContext by remember { mutableStateOf(false) }
     var actionMsg by remember { mutableStateOf<ChatMessage?>(null) }
@@ -387,7 +386,7 @@ fun M3eRoleplayChatScreen(
     }
 
     M3eScreenScaffold(
-        listState = listState,
+        listState = activeListState,
         edgeButton = {
             if (showInfo) {
                 M3eEdgeButton(
@@ -414,14 +413,12 @@ fun M3eRoleplayChatScreen(
         },
     ) {
         if (showInfo) {
-            M3eList(state = listState, modifier = Modifier.fillMaxSize(), hasEdgeButton = true) {
+            M3eList(state = activeListState, modifier = Modifier.fillMaxSize(), hasEdgeButton = true, transform = false) {
                 header(title = card?.displayName ?: "设定与记忆")
                 card?.let { shown ->
                     item(key = "__detail__") {
                         M3eStaticSurface {
-                            Box(Modifier.padding(12.dp)) {
-                                CardDetailSheet(card = shown, isWriting = isWriting)
-                            }
+                            CardDetailContent(card = shown, isWriting = isWriting, modifier = Modifier.padding(12.dp))
                         }
                     }
                 }
@@ -487,7 +484,7 @@ fun M3eRoleplayChatScreen(
             return@M3eScreenScaffold
         }
 
-        M3eList(state = listState, modifier = Modifier.fillMaxSize(), hasEdgeButton = true) {
+        M3eList(state = listState, modifier = Modifier.fillMaxSize(), hasEdgeButton = true, transform = false) {
             item(key = "__rp_header__") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -519,11 +516,6 @@ fun M3eRoleplayChatScreen(
                                 icon = Icons.Outlined.PieChart,
                                 contentDescription = s.ctxTitle,
                                 onClick = { showContext = true },
-                            ),
-                            M3eIconAction(
-                                icon = Icons.Outlined.Settings,
-                                contentDescription = s.navSettings,
-                                onClick = { nav.push(Screen.Settings) },
                             ),
                         ),
                     )
@@ -568,6 +560,7 @@ fun M3eRoleplayChatScreen(
                     val isLive = live.messageId == msg.id
                     val isUser = msg.role == Role.USER
                     val text = if (isLive) live.text else msg.content
+                    val canAct = !isLive && text.isNotBlank()
                     val speaker = if (isUser) "我" else (card?.displayName ?: "角色")
                     val bg = if (isUser) W3.colorScheme.primaryContainer else W3.colorScheme.surfaceContainerHigh
                     val fg = if (isUser) W3.colorScheme.onPrimaryContainer else W3.colorScheme.onSurface
@@ -577,10 +570,7 @@ fun M3eRoleplayChatScreen(
                             .fillMaxWidth()
                             .clip(M3eWearTokens.cardShape)
                             .background(bg)
-                            .then(
-                                if (!isLive && text.isNotBlank()) Modifier.clickable { actionMsg = msg } else Modifier,
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(start = 14.dp, end = 14.dp, top = if (canAct) 0.dp else 10.dp, bottom = 10.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Icon(
@@ -598,16 +588,11 @@ fun M3eRoleplayChatScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (!isLive && text.isNotBlank()) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MoreHoriz,
-                                    contentDescription = "操作",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = fg.copy(alpha = 0.65f),
-                                )
+                            if (canAct) {
+                                M3eMessageMenuButton(tint = fg.copy(alpha = 0.65f)) { actionMsg = msg }
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
+                        if (!canAct) Spacer(Modifier.height(4.dp))
                         CompositionLocalProvider(LocalContentColor provides fg) {
                             SelectionContainer {
                                 if (isUser) {

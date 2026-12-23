@@ -73,7 +73,7 @@ class M3ePageStructureTest {
         assertThat(root).contains("HorizontalPagerScaffold(")
         assertThat(root).contains("HorizontalPager(")
         assertThat(root).contains("HorizontalPageIndicator(")
-        assertThat(root).contains("AnimatedPage(")
+        assertThat(root).doesNotContain("AnimatedPage(")
         assertThat(root).contains("SwipeToDismissBox(")
         assertThat(root).contains("M3eHubPage(")
         assertThat(root).contains("M3eSettingsScreen(")
@@ -106,6 +106,35 @@ class M3ePageStructureTest {
     }
 
     @Test
+    fun `对话列表禁用鱼眼变换且仅更多按钮打开操作表`() {
+        val chat = code(src("screens/M3eChatScreen.kt"))
+        val scene = code(src("screens/M3eSceneScreens.kt"))
+        for (body in listOf(chat, scene)) {
+            assertThat(body).contains("transform = false")
+        }
+        val card = chat.substringAfter("fun M3eMessageCard(").substringBefore("\n}")
+        assertThat(card).doesNotContain(".clickable")
+        assertThat(card).contains("M3eMessageMenuButton(tint = metaColor, onClick = onMore)")
+        val messages = scene.substringAfter("items(messages.size").substringBefore("__rp_tail__")
+        assertThat(messages).doesNotContain(".clickable")
+        assertThat(messages).contains("M3eMessageMenuButton(")
+    }
+
+    @Test
+    fun `酒馆与写作详情只由外层列表滚动且不再提供旧设置入口`() {
+        val scene = code(src("screens/M3eSceneScreens.kt"))
+        assertThat(scene).doesNotContain("Screen.Settings")
+        assertThat(scene).doesNotContain("CardDetailSheet(")
+        assertThat(scene).contains("CardDetailContent(")
+        assertThat(scene).contains("showContext = true")
+        val tavern = code(File("src/main/java/com/dshwatch/ui/screens/tavern/TavernScreen.kt").readText())
+        val detail = tavern.substringAfter("fun CardDetailContent(").substringBefore("\n}")
+        assertThat(detail).contains("card.fields")
+        assertThat(detail).doesNotContain("wearVerticalScroll(")
+        assertThat(detail).doesNotContain("verticalScroll(")
+    }
+
+    @Test
     fun `会话页使用官方 SwipeToReveal 与 TitleCard`() {
         val body = code(src("screens/M3eSessionsScreen.kt"))
         assertThat(body).contains("SwipeToReveal(")
@@ -116,6 +145,7 @@ class M3ePageStructureTest {
     @Test
     fun `列表封装走官方 TransformingLazyColumn、表冠与双层变换`() {
         val body = code(src("M3eList.kt"))
+        assertThat(body).contains("transform && LocalConfiguration.current.isScreenRound")
         assertThat(body).contains("TransformingLazyColumn(")
         assertThat(body).doesNotContain("androidx.compose.foundation.lazy.LazyColumn")
         assertThat(body).contains("clipToBounds")

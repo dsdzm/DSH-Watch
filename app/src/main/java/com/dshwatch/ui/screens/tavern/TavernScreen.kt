@@ -299,11 +299,13 @@ fun CardDetailSheet(
     card: RoleCard,
     isWriting: Boolean = false,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .wearVerticalScroll(rememberScrollState()),
-    ) {
+    CardDetailContent(card, isWriting, Modifier.wearVerticalScroll(rememberScrollState()))
+}
+
+/** 列表项由外层列表滚动，只有独立详情页需要自行提供滚动修饰符。 */
+@Composable
+internal fun CardDetailContent(card: RoleCard, isWriting: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(if (isWriting) "设定" else "角色设定")
         card.fields.forEach { f ->
             if (f.key.isNotBlank()) DetailLine(f.key, f.value)
