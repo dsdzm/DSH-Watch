@@ -59,7 +59,7 @@ fun PairScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .wearVerticalScroll(rememberScrollState())
+                    .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("pair:empty"))
                     .padding(horizontal = 8.dp),
             ) {
                 Spacer(Modifier.height(8.dp))
@@ -107,7 +107,7 @@ fun PairScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("pair:${provider.id}"))
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
             SectionHeader(draft.name.ifBlank { "DSH 服务器" })

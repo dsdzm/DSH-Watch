@@ -382,7 +382,7 @@ fun WorkspacePreviewScreen(
             textContent != null -> Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .wearVerticalScroll(rememberScrollState()),
+                    .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("workspace_preview:$path")),
             ) {
                 Text(
                     text = textContent.orEmpty(),

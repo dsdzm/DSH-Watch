@@ -107,7 +107,7 @@ fun HelpTopicScreen(topicId: String, nav: WatchNavigator) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("help_topic:$topicId"))
                 .padding(horizontal = 4.dp)
                 .padding(bottom = 10.dp),
         ) {

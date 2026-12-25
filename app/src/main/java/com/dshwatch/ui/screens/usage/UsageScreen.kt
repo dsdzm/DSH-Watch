@@ -100,7 +100,7 @@ fun UsageScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("usage"))
                 .padding(bottom = 8.dp),
         ) {
             if (insight != null) {

@@ -234,7 +234,7 @@ fun ProviderEditScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("provider_edit:${providerId.orEmpty()}"))
                 .padding(bottom = 8.dp),
         ) {
             result?.let { text ->

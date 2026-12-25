@@ -105,7 +105,7 @@ fun PhoneAppearanceScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("phone:appearance"))
                 .padding(horizontal = 12.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

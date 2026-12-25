@@ -142,7 +142,7 @@ private fun M3eRoleCardListScreen(
     nav: WatchNavigator,
 ) {
     val scope = rememberCoroutineScope()
-    val listState = rememberM3eListState()
+    val listState = rememberM3eListState(key = "m3e:scene:$scene")
     var cards by remember { mutableStateOf<List<RoleCard>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var menuCard by remember { mutableStateOf<RoleCard?>(null) }
@@ -339,12 +339,16 @@ fun M3eRoleplayChatScreen(
     }
 
     val isWriting = scene == Scenes.WRITING
-    val listState = rememberM3eListState()
+    val convId = conversation?.id.orEmpty()
+    val chatScrollKey = "m3e:roleplay:$convId"
+    val hasSavedScroll = remember(chatScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(chatScrollKey) }
+    val listState = rememberM3eListState(key = chatScrollKey)
     val ctxInsight = ctxSnapshot?.takeIf { it.conversationId == conversation?.id }?.insight
 
     var card by remember { mutableStateOf<RoleCard?>(null) }
     var showInfo by remember(conversation?.id) { mutableStateOf(false) }
-    val activeListState = if (showInfo) rememberM3eListState() else listState
+    val infoListState = rememberM3eListState(key = "m3e:roleplay_info:$convId")
+    val activeListState = if (showInfo) infoListState else listState
     androidx.activity.compose.BackHandler(enabled = showInfo) { showInfo = false }
     var memoryText by remember { mutableStateOf("") }
     var showContext by remember { mutableStateOf(false) }
@@ -358,13 +362,16 @@ fun M3eRoleplayChatScreen(
 
     M3eReportTimeStatus(status = if (streaming) s.generating else null)
 
-    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(hasSavedScroll) }
     val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
-    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    var seenUserId by remember(conversation?.id) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(chatScrollKey) ?: lastUserId)
+    }
     LaunchedEffect(conversation?.id, messages.size, lastUserId) {
         if (messages.isEmpty()) return@LaunchedEffect
         val newUserMessage = seenUserId != lastUserId
         seenUserId = lastUserId
+        if (lastUserId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(chatScrollKey, lastUserId)
         val tailVisible = listState.layoutInfo.visibleItems.any { it.index == listState.layoutInfo.totalItemsCount - 1 }
         if (!landedAtTail || newUserMessage || (!streaming && settings.autoScroll && tailVisible && !listState.isScrollInProgress)) {
             listState.requestScrollToItem(messages.size + 1)

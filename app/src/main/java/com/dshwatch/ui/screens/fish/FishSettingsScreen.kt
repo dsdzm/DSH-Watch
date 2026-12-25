@@ -130,7 +130,7 @@ fun FishSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("fish_settings"))
                 .padding(bottom = 10.dp),
         ) {
             /* ---------- 模式总开关 ---------- */

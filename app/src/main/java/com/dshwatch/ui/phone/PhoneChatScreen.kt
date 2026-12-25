@@ -130,7 +130,9 @@ fun PhoneChatScreen(
     val provider = settings.activeProvider
     val codingScene = Scenes.usesAgent(settings.useScene)
     val turns = remember(messages) { groupMessages(messages) }
-    val listState = rememberLazyListState()
+    val chatScrollKey = "phone:chat:${conversation?.id.orEmpty()}"
+    val hasSavedScroll = remember(chatScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(chatScrollKey) }
+    val listState = com.dshwatch.ui.wear.rememberKeptLazyState(chatScrollKey)
 
     var input by remember { mutableStateOf("") }
     var showAttach by remember { mutableStateOf(false) }
@@ -182,13 +184,16 @@ fun PhoneChatScreen(
         }
     }
 
-    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(hasSavedScroll) }
     val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
-    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    var seenUserId by remember(conversation?.id) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(chatScrollKey) ?: lastUserId)
+    }
     LaunchedEffect(conversation?.id, turns.size, lastUserId) {
         if (turns.isEmpty()) return@LaunchedEffect
         val newUserMessage = seenUserId != lastUserId
         seenUserId = lastUserId
+        if (lastUserId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(chatScrollKey, lastUserId)
         val tailVisible = listState.layoutInfo.visibleItemsInfo.any { it.key == "__tail__" }
         if (!landedAtTail || newUserMessage || (!streaming && settings.autoScroll && tailVisible && !listState.isScrollInProgress)) {
             listState.requestScrollToItem(turns.size)

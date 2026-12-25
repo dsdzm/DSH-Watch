@@ -238,6 +238,7 @@ internal fun PhoneHistoryDrawer(
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
+                    state = com.dshwatch.ui.wear.rememberKeptLazyState("phone:history_drawer"),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                 ) {
                     buckets.forEach { (label, list) ->

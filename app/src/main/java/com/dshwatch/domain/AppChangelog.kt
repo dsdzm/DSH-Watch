@@ -592,12 +592,213 @@ object AppChangelog {
      */
     val betaEntries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.24.2-beta.56",
+            date = "2026-12-26",
+            highlights = listOf(
+                "修复所有列表与纵向滚动页在进入二级页面或切换页面时滚动进度丢失的问题",
+                "新增首次引导页与上手教学页的 Wear M3E 界面适配，支持贴弧主按钮、原生单选与实时预览切换",
+                "补齐关于页中历史测试版本的更新日志记录",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.55",
+            date = "2026-12-25",
+            highlights = listOf(
+                "修复 M3E 底部贴弧按钮图标与文字错位，为弹窗底部操作区统一适配弧形按钮与安全间距",
+                "新增 M3E 工作空间页，支持文件浏览、预览、编译、导出与管理操作",
+                "会话工作目录改按会话标题命名并自动去重迁移，精简 QQ 设置页仅保留 QQ Max 本机桥接项",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.54",
+            date = "2026-12-23",
+            highlights = listOf(
+                "在 M3E 输入页输入框下方新增快捷发送按钮，输入完成后可直接发出消息",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.53",
+            date = "2026-12-23",
+            highlights = listOf(
+                "修复 M3E 方屏列表项边缘裁切与聊天消息误触问题",
+                "修复角色与写作设定页进入时的闪退问题",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.52",
+            date = "2026-12-23",
+            highlights = listOf(
+                "重构 M3E 顶层三屏横向导航：左屏快捷中枢、中屏主对话、右屏系统设置，次级页支持原生右滑返回",
+                "重做 M3E 聊天页与会话管理页，采用贴弧主操作按钮、左滑操作与全屏操作表",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.51",
+            date = "2026-12-22",
+            highlights = listOf(
+                "新增 QQ Max 本机桥接接入，默认连接本机端口并更新设置项说明",
+                "新增本机工具桥接服务，供 QQ Max 调用联网搜索与 B 站只读工具",
+                "梗库改为按需加载的 JSON 插件，减少安装包内置体积",
+            ),
+        ),
+        ChangelogEntry(
             version = "1.24.2-beta.50",
             date = "2026-12-21",
             highlights = listOf(
                 "修复仅发送图片或文件时偶发误报上一轮仍在生成的问题，保留附件读取失败的具体原因",
                 "重构 M3E Wear 页面骨架：统一手表安全边距、列表间距、卡片行高度和圆角，提升圆屏上的可读性与触控命中率",
                 "聊天页顶栏改为最多三颗标准触控按钮，其余功能收进溢出菜单，保留模式切换、上下文用量和设置入口",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.49",
+            date = "2026-12-21",
+            highlights = listOf(
+                "修复工具链执行刷新期间助手已输出正文被清空的问题",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.48",
+            date = "2026-12-21",
+            highlights = listOf(
+                "恢复经典与 M3E 手表聊天页布局结构，保留设置页卡片与安全区调整",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.47",
+            date = "2026-12-20",
+            highlights = listOf(
+                "优化手表聊天操作区与设置分组卡片排布，改善圆屏与小屏显示密度",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.46",
+            date = "2026-12-20",
+            highlights = listOf(
+                "优化数学公式与几何画板渲染效果，整理设置页与关于页信息结构",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.45",
+            date = "2026-12-20",
+            highlights = listOf(
+                "修复流式正文与思维链持续输出时聊天列表自动拉回底部的问题，保持当前阅读位置",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.44",
+            date = "2026-12-20",
+            highlights = listOf(
+                "优化 Agent 任务授权策略、后台息屏保活与模型参数设置项",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.43",
+            date = "2026-12-20",
+            highlights = listOf(
+                "修复云端编译工作区 Android 工程的构建流程，兼容未压缩产物并适配 Android 9（API 28）ADB",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.42",
+            date = "2026-12-20",
+            highlights = listOf(
+                "优化云端编译任务进度同步，完善产物下载停滞检测与执行中断处理",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.41",
+            date = "2026-12-19",
+            highlights = listOf(
+                "新增项目编程工具组与云端编译预设模板，支持在工作区直接组织与构建工程",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.40",
+            date = "2026-12-19",
+            highlights = listOf(
+                "新增 Agent 任务中心，支持查看任务进度并从中断处继续执行",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.39",
+            date = "2026-12-19",
+            highlights = listOf(
+                "新增插件中心与自定义提示词注入管理，支持统一开关、预览与导入插件",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.38",
+            date = "2026-12-18",
+            highlights = listOf(
+                "修复 DeepSeek 账号登录渠道无法使用官方联网搜索的问题，新增全模型共用的独立搜索 Key 设置",
+                "修复长对话保存与导出被截断至 400 条的问题，改为完整落盘与流式读写",
+                "优化超长文本复制保护，超过剪贴板上限时引导保存文件或分享",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.37",
+            date = "2026-12-13",
+            highlights = listOf(
+                "修复客户端标识仅发送 User-Agent 的问题，补齐 DSH 与 Codex 档配套请求头",
+                "统一聊天、模型列表与四步诊断的鉴权与客户端标识逻辑",
+                "接口返回网页首页时自动补齐 /v1 重试一次，失败时明确提示非 API 地址",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.36",
+            date = "2026-12-11",
+            highlights = listOf(
+                "按 Wear Compose M3 规范重构 M3E 列表与双层骨架，接入弧形变换、表冠滚动与右侧滚动指示器",
+                "新增贴底弧形主操作按钮，适配系统大字体下的顶部安全让位高度",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.35",
+            date = "2026-12-07",
+            highlights = listOf(
+                "优化 SSH 连接超时分级与自动重试，支持 keyboard-interactive 认证方式",
+                "新增 SSH 端口探测，连接失败时识别目标端口服务类型并提示快捷切换默认端口",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.34",
+            date = "2026-12-07",
+            highlights = listOf(
+                "修复 DSH 服务器连接后因要求选择模型而无法发送消息的问题",
+                "供应商页新增远端会话列表，支持绑定与续接电脑端已有会话",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.33",
+            date = "2026-12-07",
+            highlights = listOf(
+                "接入 OpenCode Go 时自动补充 x-opencode-session 会话头并更新默认客户端标识",
+                "覆盖对话、Responses 协议与连接诊断路径，缺少会话头报错时提示反代透传配置",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.32",
+            date = "2026-12-07",
+            highlights = listOf(
+                "优化 SSH 长任务超时机制，改为按无事件空闲时长判定并增加 WebSocket 心跳保活",
+                "修复任务取消被误报为服务端异常的问题，发送前先校验隧道连接状态",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.31",
+            date = "2026-12-04",
+            highlights = listOf(
+                "修复非玻璃主题下确认弹窗按钮文字与底色同色导致不可见的问题",
+                "新增模型空正文输出兜底重试与错误标注，修复养鱼页出现空白气泡的问题",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.30",
+            date = "2026-12-04",
+            highlights = listOf(
+                "新增上下文自动折叠阈值设置，历史超出比例时自动压缩早期工具输出并保留近期全文",
+                "新增 /compact 手动压缩指令，支持指定目标比例或关闭自动折叠",
             ),
         ),
         ChangelogEntry(
@@ -634,6 +835,52 @@ object AppChangelog {
                 "新增随包技能：导入插件时把包内 skills 目录的文档落盘到工作空间，系统提示只放索引，模型按需读取",
                 "新增自定义提示片段：工作空间 plugins/inject.md 有内容时追加到系统提示末尾，默认关闭",
                 "优化导入提示：标出系统提示字数、预设与技能份数，只有预设时提醒还需选中一条",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.25",
+            date = "2026-11-28",
+            highlights = listOf(
+                "适配社区服务端 HTTPS 强制跳转策略，确保登录、投稿与评论请求稳定送达",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.24",
+            date = "2026-11-28",
+            highlights = listOf(
+                "重构社区卡片详情页为分组卡片并支持长文折叠，新增内嵌评论回复与点赞",
+                "评分与点赞改为一次性落盘，新增注册邮箱填写与个人中心站内消息通知",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.23",
+            date = "2026-11-28",
+            highlights = listOf(
+                "内置 Sectigo R46 根证书，修复老旧手表与手机访问社区 HTTPS 时报证书信任失败的问题",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.22",
+            date = "2026-11-28",
+            highlights = listOf(
+                "社区客户端全面切换 HTTPS 并新增本地磁盘缓存，列表与详情冷启动优先展示缓存并静默刷新",
+                "新增卡片评论、五星评分、作者撤回投稿与内容举报功能",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.21",
+            date = "2026-11-28",
+            highlights = listOf(
+                "调整社区入口位置至列表底部以释放圆屏顶栏空间",
+                "修复快速切换社区筛选条件时旧请求响应覆盖新结果的问题",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.20",
+            date = "2026-11-28",
+            highlights = listOf(
+                "新增酒馆社区客户端：支持账号注册登录、分类浏览、下载导入角色卡与写作卡",
+                "支持将本地卡片分享投稿至社区，并在个人中心查看审核状态与反馈原因",
             ),
         ),
         ChangelogEntry(

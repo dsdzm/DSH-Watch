@@ -68,7 +68,7 @@ fun M3eUsageScreen(
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    val listState = rememberM3eListState()
+    val listState = rememberM3eListState(key = "m3e:usage")
 
     val records by container.usageRepo.records.collectAsStateWithLifecycle()
     var period by remember { mutableIntStateOf(0) }

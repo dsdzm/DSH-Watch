@@ -135,7 +135,7 @@ fun DiagnosticsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("diagnostics"))
                 .padding(bottom = 8.dp),
         ) {
             if (provider == null) {

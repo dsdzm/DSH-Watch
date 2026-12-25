@@ -132,7 +132,6 @@ private fun FishWatchBody(
 ) {
     val engine = container.engine
     val scope = rememberCoroutineScope()
-    val listState = rememberM3eListState()
     /** 当前界面体系。整页的骨架、弹窗、按钮都按它分派 */
     val m3e = com.dshwatch.ui.theme.isM3eUi
     // 动态补写要 Context（取应用级容器）；这一页没有别的地方需要它，就地取
@@ -142,6 +141,10 @@ private fun FishWatchBody(
     val messages by engine.messages.collectAsStateWithLifecycle()
     val live by engine.live.collectAsStateWithLifecycle()
     val streaming by engine.streaming.collectAsStateWithLifecycle()
+
+    val fishScrollKey = "watch:fish:${conversation?.id.orEmpty()}"
+    val hasSavedScroll = remember(fishScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(fishScrollKey) }
+    val listState = rememberM3eListState(key = fishScrollKey)
 
     /*
      * 没开启就先问一次。
@@ -290,16 +293,25 @@ private fun FishWatchBody(
      */
     val tailIndex = (if (hasVoice) 0 else 1) + messages.size +
         (if (rhythm.phase == FishPhase.THINKING) 1 else 0)
-    var landed by remember { mutableStateOf(false) }
-    LaunchedEffect(ready, messages.size, rhythm.phase, rhythm.tick) {
+    var landed by remember(fishScrollKey) { mutableStateOf(hasSavedScroll) }
+    val lastMsgId = messages.lastOrNull()?.id
+    var seenMsgId by remember(fishScrollKey) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(fishScrollKey) ?: lastMsgId)
+    }
+    LaunchedEffect(ready, messages.size, lastMsgId, rhythm.phase, rhythm.tick) {
         if (!ready) return@LaunchedEffect
+        val hasNewMsg = seenMsgId != lastMsgId
+        seenMsgId = lastMsgId
+        if (lastMsgId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(fishScrollKey, lastMsgId)
         if (!landed) {
             runCatching { listState.scrollToItem(tailIndex) }
             landed = true
             return@LaunchedEffect
         }
-        if (!settings.autoScroll) return@LaunchedEffect
-        runCatching { listState.scrollToItem(tailIndex) }
+        val tailVisible = listState.layoutInfo.visibleItems.any { it.index >= listState.layoutInfo.totalItemsCount - 2 }
+        if (hasNewMsg || (settings.autoScroll && tailVisible && !listState.isScrollInProgress)) {
+            runCatching { listState.scrollToItem(tailIndex) }
+        }
     }
 
     /*

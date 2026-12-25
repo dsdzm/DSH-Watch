@@ -134,7 +134,6 @@ fun M3eChatScreen(
     val s = LocalStrings.current
     val engine = container.engine
     val scope = rememberCoroutineScope()
-    val listState = rememberM3eListState()
     val context = LocalContext.current
     val activityView = LocalView.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -146,6 +145,10 @@ fun M3eChatScreen(
     val banner by engine.banner.collectAsStateWithLifecycle()
     val pendingQuestion by engine.question.collectAsStateWithLifecycle()
     val tps = rememberTokensPerSecond(engine, streaming)
+
+    val chatScrollKey = "m3e:chat:${conversation?.id.orEmpty()}"
+    val hasSavedScroll = remember(chatScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(chatScrollKey) }
+    val listState = rememberM3eListState(key = chatScrollKey)
 
     val provider = settings.activeProvider
     val codingScene = Scenes.usesAgent(settings.useScene)
@@ -194,13 +197,16 @@ fun M3eChatScreen(
         activityView.keepScreenOn = streaming && settings.keepScreenOn
     }
 
-    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(hasSavedScroll) }
     val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
-    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    var seenUserId by remember(conversation?.id) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(chatScrollKey) ?: lastUserId)
+    }
     LaunchedEffect(conversation?.id, turns.size, lastUserId) {
         if (turns.isEmpty()) return@LaunchedEffect
         val newUserMessage = seenUserId != lastUserId
         seenUserId = lastUserId
+        if (lastUserId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(chatScrollKey, lastUserId)
         val tailVisible = listState.layoutInfo.visibleItems.any { it.index == listState.layoutInfo.totalItemsCount - 1 }
         if (!landedAtTail || newUserMessage || (!streaming && settings.autoScroll && tailVisible && !listState.isScrollInProgress)) {
             listState.requestScrollToItem(turns.size + 1)

@@ -110,6 +110,7 @@ fun PhoneSettingsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = com.dshwatch.ui.wear.rememberKeptLazyState("phone:settings"),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {

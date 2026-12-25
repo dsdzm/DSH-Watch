@@ -118,7 +118,7 @@ fun CommunityCardScreen(
     /** 非空时表示正在回复这条主评论 */
     var replyTo by remember { mutableStateOf<CommunityComment?>(null) }
 
-    val scroll = rememberScrollState()
+    val scroll = com.dshwatch.ui.wear.rememberKeptScrollState("community_card:$id")
 
     fun persist(d: CommunityDetail) {
         scope.launch {

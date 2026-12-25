@@ -76,7 +76,7 @@ fun M3eHubPage(
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    val listState = rememberM3eListState()
+    val listState = rememberM3eListState(key = "m3e:hub")
     val engine = container.engine
 
     val currentConv by engine.conversation.collectAsStateWithLifecycle()

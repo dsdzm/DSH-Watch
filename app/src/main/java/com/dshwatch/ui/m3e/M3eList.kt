@@ -29,6 +29,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.dshwatch.ui.wear.rememberKeptListState
 
 /**
  * Wear OS Material 3 Expressive 统一列表容器。
@@ -247,9 +248,18 @@ private fun TransformingLazyColumnItemScope.M3eItem(
 /** 创建 M3E 列表状态 */
 @Composable
 fun rememberM3eListState(
+    key: String? = null,
     initialIndex: Int = 0,
     initialOffset: Int = 0,
-): TransformingLazyColumnState = rememberTransformingLazyColumnState(
-    initialIndex,
-    initialOffset,
-)
+): TransformingLazyColumnState = if (key != null) {
+    rememberKeptListState(
+        key = key,
+        initialIndex = initialIndex,
+        initialOffset = initialOffset,
+    )
+} else {
+    rememberTransformingLazyColumnState(
+        initialIndex,
+        initialOffset,
+    )
+}

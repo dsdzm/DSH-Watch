@@ -74,7 +74,7 @@ fun M3eWorkspaceScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val store = container.workspaceStore
-    val listState = rememberM3eListState()
+    val listState = rememberM3eListState(key = "m3e:workspace")
 
     var entries by remember { mutableStateOf<List<WorkspaceStore.Entry>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }

@@ -339,6 +339,7 @@ fun PhoneSessionsScreen(
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
+                state = com.dshwatch.ui.wear.rememberKeptLazyState("phone:sessions:$filterScene:$filterCardId"),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {

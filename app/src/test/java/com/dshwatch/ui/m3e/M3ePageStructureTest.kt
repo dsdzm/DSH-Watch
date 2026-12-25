@@ -197,4 +197,22 @@ class M3ePageStructureTest {
         assertThat(controls).contains("AlertDialogDefaults.DismissButton(")
         assertThat(controls).contains("fun M3eActionSheetDialog(")
     }
+
+    @Test
+    fun `引导页与上手教学页在 M3E 模式下分派到原生 M3E 引导实现`() {
+        val onboarding = code(File("src/main/java/com/dshwatch/ui/screens/onboarding/OnboardingScreen.kt").readText())
+        assertThat(onboarding).contains("M3eOnboardingScreen(")
+
+        val tutorial = code(File("src/main/java/com/dshwatch/ui/screens/onboarding/TutorialScreen.kt").readText())
+        assertThat(tutorial).contains("M3eTutorialScreen(")
+
+        val m3eOnboarding = code(src("screens/M3eOnboardingScreen.kt"))
+        assertThat(m3eOnboarding).contains("M3eAppFrame")
+        assertThat(m3eOnboarding).contains("M3eScreenScaffold(")
+        assertThat(m3eOnboarding).contains("M3eList(")
+        assertThat(m3eOnboarding).contains("M3eEdgeButton(")
+        assertThat(m3eOnboarding).contains("M3eReportTimeStatus(")
+        assertThat(m3eOnboarding).doesNotContain("WatchScaffold")
+        assertThat(m3eOnboarding).doesNotContain("glassSurface")
+    }
 }

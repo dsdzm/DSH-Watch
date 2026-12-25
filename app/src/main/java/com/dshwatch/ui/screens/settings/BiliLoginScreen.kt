@@ -141,7 +141,7 @@ fun BiliLoginScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .wearVerticalScroll(rememberScrollState()),
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("bili_login")),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top,
         ) {

@@ -255,6 +255,7 @@ fun FileBrowserPanel(
 
                     else -> WearList(
                         modifier = Modifier.fillMaxSize(),
+                        state = com.dshwatch.ui.wear.rememberKeptListState("file_browser:${current?.absolutePath.orEmpty()}"),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (note.isNotBlank()) {

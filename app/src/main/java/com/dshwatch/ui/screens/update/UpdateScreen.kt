@@ -118,7 +118,7 @@ fun UpdateScreen(container: AppContainer, nav: WatchNavigator) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("update"))
                 .padding(bottom = 8.dp),
         ) {
             Spacer(Modifier.height(6.dp))

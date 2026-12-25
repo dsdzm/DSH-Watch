@@ -122,7 +122,9 @@ fun RoleplayChatScreen(
     }
 
     val isWriting = scene == Scenes.WRITING
-    val listState = rememberLazyListState()
+    val rpScrollKey = "watch:roleplay:${conversation?.id.orEmpty()}"
+    val hasSavedScroll = remember(rpScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(rpScrollKey) }
+    val listState = com.dshwatch.ui.wear.rememberKeptLazyState(rpScrollKey)
 
     var card by remember { mutableStateOf<RoleCard?>(null) }
     var showInfo by remember { mutableStateOf(false) }
@@ -168,14 +170,20 @@ fun RoleplayChatScreen(
      * 用户发完一句话，看到的却是这篇稿子的第一段。
      * 所以第一次拿到消息时无条件滚到尾，把「跟随」留给后续的增量。
      */
-    var landedAtTail by remember { mutableStateOf(false) }
-    LaunchedEffect(conversation?.id) { landedAtTail = false }
-    LaunchedEffect(conversation?.id, messages.size, messages.lastOrNull()?.id) {
+    var landedAtTail by remember(rpScrollKey) { mutableStateOf(hasSavedScroll) }
+    val lastMsgId = messages.lastOrNull()?.id
+    var seenMsgId by remember(rpScrollKey) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(rpScrollKey) ?: lastMsgId)
+    }
+    LaunchedEffect(conversation?.id, messages.size, lastMsgId) {
         if (messages.isEmpty()) return@LaunchedEffect
+        val hasNewMsg = seenMsgId != lastMsgId
+        seenMsgId = lastMsgId
+        if (lastMsgId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(rpScrollKey, lastMsgId)
         // 最后一条是自己刚发的：无条件跟到底。
         // 输入框刚收起/弹起时视口高度在变，atBottom 常常是 false，
         // 用户发完一句却停在原地 —— 看不到自己发的那条，更看不到它开始回答。
-        val mine = messages.lastOrNull()?.role == Role.USER
+        val mine = hasNewMsg && messages.lastOrNull()?.role == Role.USER
         if (!landedAtTail) {
             // 首帧 layoutInfo 还没量出来，scrollToItem 会被夹到 0，等于没滚
             listState.requestScrollToItem(messages.size)

@@ -203,7 +203,7 @@ fun CardEditScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("card_edit:$kind:${cardId.orEmpty()}"))
                 .padding(bottom = 12.dp),
         ) {
             SectionHeader("基本信息")

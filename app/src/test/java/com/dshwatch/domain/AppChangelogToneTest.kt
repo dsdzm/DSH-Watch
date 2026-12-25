@@ -84,4 +84,15 @@ class AppChangelogToneTest {
         assertThat(release).isEqualTo(entries)
         assertThat(release.none { it.version.contains("beta") }).isTrue()
     }
+
+    @Test
+    fun `1_24_2 系列测试版更新日志连续无缺号`() {
+        val betaNums = AppChangelog.betaEntries.map { e ->
+            val m = Regex("^1\\.24\\.2-beta\\.(\\d+)$").matchEntire(e.version)
+            assertThat(m).isNotNull()
+            m!!.groupValues[1].toInt()
+        }
+        assertThat(betaNums).isEqualTo((56 downTo 4).toList())
+        assertThat(AppChangelog.betaEntries.all { it.highlights.isNotEmpty() }).isTrue()
+    }
 }

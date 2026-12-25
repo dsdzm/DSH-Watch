@@ -342,6 +342,7 @@ private fun PhoneRoleList(
 
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = com.dshwatch.ui.wear.rememberKeptLazyState("phone:scene:$scene"),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

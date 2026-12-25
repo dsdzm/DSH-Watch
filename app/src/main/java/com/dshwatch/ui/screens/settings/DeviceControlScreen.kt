@@ -124,7 +124,7 @@ fun DeviceControlScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("device_control"))
                 .padding(bottom = 10.dp),
         ) {
             SectionHeader(if (zh) "它能做什么" else "What it does")

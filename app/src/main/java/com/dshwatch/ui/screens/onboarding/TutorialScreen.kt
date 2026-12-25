@@ -70,7 +70,17 @@ fun TutorialScreen(container: AppContainer, settings: AppSettings) {
     val scope = rememberCoroutineScope()
     var step by rememberSaveable { mutableIntStateOf(0) }
 
-    val zh = isChinese(settings)
+    if (com.dshwatch.ui.theme.isM3eUi) {
+        com.dshwatch.ui.m3e.screens.M3eTutorialScreen(
+            container = container,
+            settings = settings,
+            step = step,
+            onStepChange = { step = it },
+        )
+        return
+    }
+
+    val zh = isChineseLanguage(settings)
     val pages = remember(zh) { tutorialPages(zh) }
     val last = pages.lastIndex
 
@@ -127,7 +137,7 @@ fun TutorialScreen(container: AppContainer, settings: AppSettings) {
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = bodyInset)
-                .wearVerticalScroll(rememberScrollState()),
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("tutorial:step:$step")),
         ) {
             val page = pages[step]
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -250,20 +260,20 @@ fun TutorialScreen(container: AppContainer, settings: AppSettings) {
     }
 }
 
-private data class TutorialPage(
+internal data class TutorialPage(
     val icon: ImageVector,
     val title: String,
     val body: List<String>,
     val tip: String,
 )
 
-private fun isChinese(settings: AppSettings): Boolean = when (settings.appLanguage) {
+internal fun isChineseLanguage(settings: AppSettings): Boolean = when (settings.appLanguage) {
     "zh" -> true
     "en" -> false
     else -> Locale.getDefault().language.startsWith("zh")
 }
 
-private fun tutorialPages(zh: Boolean): List<TutorialPage> = if (zh) {
+internal fun tutorialPages(zh: Boolean): List<TutorialPage> = if (zh) {
     listOf(
         TutorialPage(
             icon = Icons.Outlined.Key,

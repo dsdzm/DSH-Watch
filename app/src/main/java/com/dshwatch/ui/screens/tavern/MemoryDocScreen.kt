@@ -135,7 +135,7 @@ fun MemoryDocScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("memory_doc:$cardId"))
                 .padding(bottom = 12.dp),
         ) {
             HintText(

@@ -241,7 +241,7 @@ fun SettingsGroupScreen(
     }
 
     if (com.dshwatch.ui.theme.isM3eUi) {
-        val m3eScroll = rememberScrollState()
+        val m3eScroll = com.dshwatch.ui.wear.rememberKeptScrollState("settings_group:$groupId")
         com.dshwatch.ui.m3e.M3eScaffold(
             title = SettingsGroups.title(groupId, s),
             onBack = { nav.pop() },
@@ -262,7 +262,7 @@ fun SettingsGroupScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("settings_group:$groupId"))
                 .padding(bottom = 10.dp),
             content = groupContent,
         )

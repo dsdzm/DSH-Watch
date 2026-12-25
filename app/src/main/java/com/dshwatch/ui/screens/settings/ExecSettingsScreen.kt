@@ -91,7 +91,7 @@ fun ExecSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("exec_settings"))
                 .padding(bottom = 12.dp),
         ) {
             // ---------------- 本地执行 ----------------

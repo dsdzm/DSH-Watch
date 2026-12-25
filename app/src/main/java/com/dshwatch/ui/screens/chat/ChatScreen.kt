@@ -184,7 +184,9 @@ fun ChatScreen(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val context = LocalContext.current
     val activityView = androidx.compose.ui.platform.LocalView.current
-    val listState = rememberLazyListState()
+    val chatScrollKey = "watch:chat:${conversation?.id.orEmpty()}"
+    val hasSavedScroll = remember(chatScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(chatScrollKey) }
+    val listState = com.dshwatch.ui.wear.rememberKeptLazyState(chatScrollKey)
     // 表冠滚动：Wear 上不用手指、直接转表冠翻历史是最自然的手势。
     // 焦点必须先给到列表，否则表冠事件会被别的可聚焦元素吃掉。
     val rotaryFocus = remember { FocusRequester() }
@@ -276,13 +278,16 @@ fun ChatScreen(
         }
     }
 
-    var landedAtTail by remember(conversation?.id) { mutableStateOf(false) }
+    var landedAtTail by remember(conversation?.id) { mutableStateOf(hasSavedScroll) }
     val lastUserId = messages.lastOrNull { it.role == Role.USER }?.id
-    var seenUserId by remember(conversation?.id) { mutableStateOf(lastUserId) }
+    var seenUserId by remember(conversation?.id) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(chatScrollKey) ?: lastUserId)
+    }
     LaunchedEffect(conversation?.id, turns.size, lastUserId) {
         if (turns.isEmpty()) return@LaunchedEffect
         val newUserMessage = seenUserId != lastUserId
         seenUserId = lastUserId
+        if (lastUserId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(chatScrollKey, lastUserId)
         val tailVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == listState.layoutInfo.totalItemsCount - 1 }
         if (!landedAtTail || newUserMessage || (!streaming && settings.autoScroll && tailVisible && !listState.isScrollInProgress)) {
             listState.requestScrollToItem(turns.size + 1)

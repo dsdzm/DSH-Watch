@@ -84,11 +84,11 @@ class ChatScrollAndCardTest {
 
     @Test
     fun `切换会话时重新落位`() {
-        // landed 是一次性的；不随会话重置的话，切到下一条会话会沿用「已经落过底」
+        // landed 按会话 key 重置：切到未访问过的新会话落到底，返回已滚动过的原会话保留阅读位置
         assertThat(code("ui/screens/chat/ChatScreen.kt"))
-            .contains("remember(conversation?.id) { mutableStateOf(false) }")
+            .contains("remember(conversation?.id) { mutableStateOf(hasSavedScroll) }")
         assertThat(code("ui/phone/PhoneRoleplayChat.kt"))
-            .contains("LaunchedEffect(current.id) { landed = false }")
+            .contains("remember(rpScrollKey) { mutableStateOf(hasSavedScroll) }")
     }
 
     /* ---------------- 删除 ---------------- */

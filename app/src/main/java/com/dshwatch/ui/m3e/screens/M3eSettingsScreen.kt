@@ -56,7 +56,7 @@ fun M3eSettingsScreen(
     nav: WatchNavigator,
 ) {
     val s = LocalStrings.current
-    val listState = rememberM3eListState()
+    val listState = rememberM3eListState(key = "m3e:settings")
     val account by container.deepSeekAccount.state.collectAsStateWithLifecycle()
 
     M3eScreenScaffold(listState = listState) {

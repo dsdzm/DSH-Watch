@@ -1,10 +1,20 @@
 package com.dshwatch.ui.wear
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key as composeKey
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 /**
  * 跨页面保留的滚动位置。
@@ -44,6 +54,9 @@ object ScrollMemory {
      */
     private val offsets = HashMap<String, Int>()
     private val positions = HashMap<String, Pair<Int, Int>>()
+    private val markers = HashMap<String, String>()
+
+    fun hasOffset(key: String): Boolean = offsets.containsKey(key)
 
     fun offsetOf(key: String): Int = offsets[key] ?: 0
 
@@ -51,16 +64,27 @@ object ScrollMemory {
         offsets[key] = value
     }
 
+    fun hasItem(key: String): Boolean = positions.containsKey(key)
+
+    fun savedItemOf(key: String): Pair<Int, Int>? = positions[key]
+
     fun itemOf(key: String): Pair<Int, Int> = positions[key] ?: (0 to 0)
 
     fun putItem(key: String, index: Int, offset: Int) {
         positions[key] = index to offset
     }
 
+    fun markerOf(key: String): String? = markers[key]
+
+    fun putMarker(key: String, value: String) {
+        markers[key] = value
+    }
+
     /** 测试用：清空。生产代码不应该调它 */
     fun clearAll() {
         offsets.clear()
         positions.clear()
+        markers.clear()
     }
 }
 
@@ -79,71 +103,120 @@ object ScrollMemory {
 @Composable
 fun rememberKeptScrollState(key: String, keep: Boolean = true): ScrollState {
     if (!keep) return androidx.compose.foundation.rememberScrollState()
-    val restored = ScrollMemory.offsetOf(key)
-    return rememberSaveable(
+    val savedOffset = remember(key) {
+        if (ScrollMemory.hasOffset(key)) ScrollMemory.offsetOf(key) else null
+    }
+    val state = rememberSaveable(
         key,
         // 关键：初始值取记忆里的位置。
         // 用 rememberSaveable 而不是 remember 是为了同时兜住进程重建 ——
         // 两条恢复路径（组合内 / 组合外）都走一遍，谁起作用都行。
         saver = ScrollState.Saver,
     ) {
-        ScrollState(restored)
-    }.also { state ->
-        KeepScrollOnLeave(key, state.value)
+        ScrollState(savedOffset ?: 0)
     }
-}
+    val needsRestore = savedOffset != null && savedOffset > 0
+    val readyToSave = remember(key, state) { booleanArrayOf(!needsRestore) }
 
-/**
- * 页面离开组合时，把当前滚动位置写回记忆表。
- *
- * 为什么用 `DisposableEffect`：它的 `onDispose` 恰好在页面被移出组合
- * （push 新页、pop 自己）的那一刻执行。用 `LaunchedEffect` 做不到 ——
- * 协程在离开时会被取消，来不及写。
- *
- * `value` 作为 key 传进去：滚动每变化一次就重装一次副作用。
- * 这看着奢侈，但副作用体里只有一个闭包赋值，代价可以忽略；
- * 反过来如果不带 key，onDispose 里闭包捕获的会是**初始**值 ——
- * 那正是典型的"存了个 0 回去"。
- */
-@Composable
-private fun KeepScrollOnLeave(key: String, value: Int) {
-    androidx.compose.runtime.DisposableEffect(key, value) {
-        onDispose { ScrollMemory.putOffset(key, value) }
+    LaunchedEffect(key, state) {
+        if (savedOffset != null && savedOffset > 0) {
+            withTimeoutOrNull(600L) {
+                snapshotFlow { state.maxValue to state.isScrollInProgress }
+                    .first { (max, scrolling) -> scrolling || max in savedOffset until Int.MAX_VALUE }
+            }
+            if (!state.isScrollInProgress && state.maxValue in 1 until Int.MAX_VALUE) {
+                val target = savedOffset.coerceAtMost(state.maxValue)
+                if (abs(state.value - target) > 2) {
+                    runCatching { state.scrollTo(target) }
+                }
+            }
+            readyToSave[0] = true
+        }
+        snapshotFlow { state.value to state.maxValue }
+            .collect { (value, maxValue) ->
+                if (maxValue in 1 until Int.MAX_VALUE) {
+                    readyToSave[0] = true
+                    ScrollMemory.putOffset(key, value)
+                } else if (value > 0) {
+                    ScrollMemory.putOffset(key, value)
+                }
+            }
     }
-}
 
+    DisposableEffect(key, state) {
+        onDispose {
+            if (readyToSave[0] && (state.value > 0 || state.maxValue in 1 until Int.MAX_VALUE)) {
+                ScrollMemory.putOffset(key, state.value)
+            }
+        }
+    }
+    return state
+}
 
 /**
  * `TransformingLazyColumn` 版本的滚动记忆。
  *
- * `rememberTransformingLazyColumnState` 没有暴露 `initialIndex` 参数，
- * 所以这里先建一个默认状态，再用 `LaunchedEffect` 把它滚回记忆位置。
- *
- * 代价是**会看到一帧顶部画面**。为了把它压到看不见，回滚放在
- * `LaunchedEffect(key)` 里、且不经过任何动画（`scrollToItem`），
- * 它发生在第一个组合帧之后立刻执行，实测在 60Hz 手表上就是一帧 ——
- * 用户感知到的是"页面直接出现在原位"。
+ * 首帧直接把记忆的 `(index, offset)` 交给 `rememberTransformingLazyColumnState`，
+ * 避免闪回顶部；若列表数据是异步加载的（首帧条目数为 0 导致被夹回 0），
+ * 会在条目出现后自动补一次无动画恢复。滚动期间通过 `snapshotFlow` 实时落表，
+ * 不触发多余重组，也不怕 `SwipeToDismissBox` / 转场期间的背景页重挂载读到旧值。
  */
 @Composable
-fun rememberKeptListState(key: String, keep: Boolean = true): TransformingLazyColumnState {
-    val state = rememberTransformingLazyColumnState()
-    if (!keep) return state
-    val (index, offset) = ScrollMemory.itemOf(key)
+fun rememberKeptListState(
+    key: String,
+    keep: Boolean = true,
+    initialIndex: Int = 0,
+    initialOffset: Int = 0,
+): TransformingLazyColumnState {
+    if (!keep) return rememberTransformingLazyColumnState(initialIndex, initialOffset)
+    val saved = remember(key) { ScrollMemory.savedItemOf(key) }
+    val startIndex = saved?.first ?: initialIndex
+    val startOffset = saved?.second ?: initialOffset
+    val state = composeKey(key) {
+        rememberTransformingLazyColumnState(
+            initialAnchorItemIndex = startIndex,
+            initialAnchorItemScrollOffset = startOffset,
+        )
+    }
+    val needsRestore = saved != null && (startIndex > 0 || startOffset != 0)
+    val readyToSave = remember(key, state) { booleanArrayOf(!needsRestore) }
 
-    // 只在**第一次进这个 key** 时回滚。用 key 做 LaunchedEffect 的 key，
-    // 同一个 key 再次组合（比如重组）不会重复触发。
-    androidx.compose.runtime.LaunchedEffect(key) {
-        if (index > 0 || offset > 0) {
-            runCatching { state.scrollToItem(index, offset) }
+    LaunchedEffect(key, state) {
+        if (needsRestore) {
+            withTimeoutOrNull(600L) {
+                snapshotFlow { state.layoutInfo.totalItemsCount to state.isScrollInProgress }
+                    .first { (total, scrolling) -> scrolling || total > startIndex }
+            }
+            val total = state.layoutInfo.totalItemsCount
+            if (!state.isScrollInProgress && total > 0) {
+                val targetIndex = startIndex.coerceAtMost(total - 1)
+                val targetOffset = if (targetIndex == startIndex) startOffset else 0
+                if (state.anchorItemIndex != targetIndex || abs(state.anchorItemScrollOffset - targetOffset) > 2) {
+                    runCatching { state.scrollToItem(targetIndex, targetOffset) }
+                }
+            }
+            readyToSave[0] = true
+        }
+        snapshotFlow {
+            Triple(
+                state.layoutInfo.totalItemsCount,
+                state.anchorItemIndex,
+                state.anchorItemScrollOffset,
+            )
+        }.collect { (total, idx, off) ->
+            if (total > 0) {
+                readyToSave[0] = true
+                ScrollMemory.putItem(key, idx, off)
+            }
         }
     }
 
-    // 离开时记住位置。读 anchorItem* 而不是滚动目标值：
-    // 后者反映的是"正在滚向哪里"，用户松手后可能还会惯性滑动一段。
-    val idx = state.anchorItemIndex
-    val off = state.anchorItemScrollOffset
-    androidx.compose.runtime.DisposableEffect(key, idx, off) {
-        onDispose { ScrollMemory.putItem(key, idx, off) }
+    DisposableEffect(key, state) {
+        onDispose {
+            if (readyToSave[0] && state.layoutInfo.totalItemsCount > 0) {
+                ScrollMemory.putItem(key, state.anchorItemIndex, state.anchorItemScrollOffset)
+            }
+        }
     }
     return state
 }
@@ -156,21 +229,61 @@ fun rememberKeptListState(key: String, keep: Boolean = true): TransformingLazyCo
  * `TransformingLazyColumnState` 的 anchor 更好读。
  */
 @Composable
-fun rememberKeptLazyState(key: String, keep: Boolean = true): androidx.compose.foundation.lazy.LazyListState {
-    val state = androidx.compose.foundation.lazy.rememberLazyListState()
-    if (!keep) return state
-    val (index, offset) = ScrollMemory.itemOf(key)
+fun rememberKeptLazyState(
+    key: String,
+    keep: Boolean = true,
+    initialIndex: Int = 0,
+    initialOffset: Int = 0,
+): LazyListState {
+    if (!keep) return rememberLazyListState(initialIndex, initialOffset)
+    val saved = remember(key) { ScrollMemory.savedItemOf(key) }
+    val startIndex = saved?.first ?: initialIndex
+    val startOffset = saved?.second ?: initialOffset
+    val state = composeKey(key) {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = startIndex,
+            initialFirstVisibleItemScrollOffset = startOffset,
+        )
+    }
+    val needsRestore = saved != null && (startIndex > 0 || startOffset != 0)
+    val readyToSave = remember(key, state) { booleanArrayOf(!needsRestore) }
 
-    androidx.compose.runtime.LaunchedEffect(key) {
-        if (index > 0 || offset > 0) {
-            runCatching { state.scrollToItem(index, offset) }
+    LaunchedEffect(key, state) {
+        if (needsRestore) {
+            withTimeoutOrNull(600L) {
+                snapshotFlow { state.layoutInfo.totalItemsCount to state.isScrollInProgress }
+                    .first { (total, scrolling) -> scrolling || total > startIndex }
+            }
+            val total = state.layoutInfo.totalItemsCount
+            if (!state.isScrollInProgress && total > 0) {
+                val targetIndex = startIndex.coerceAtMost(total - 1)
+                val targetOffset = if (targetIndex == startIndex) startOffset else 0
+                if (state.firstVisibleItemIndex != targetIndex || abs(state.firstVisibleItemScrollOffset - targetOffset) > 2) {
+                    runCatching { state.scrollToItem(targetIndex, targetOffset) }
+                }
+            }
+            readyToSave[0] = true
+        }
+        snapshotFlow {
+            Triple(
+                state.layoutInfo.totalItemsCount,
+                state.firstVisibleItemIndex,
+                state.firstVisibleItemScrollOffset,
+            )
+        }.collect { (total, idx, off) ->
+            if (total > 0) {
+                readyToSave[0] = true
+                ScrollMemory.putItem(key, idx, off)
+            }
         }
     }
 
-    val idx = state.firstVisibleItemIndex
-    val off = state.firstVisibleItemScrollOffset
-    androidx.compose.runtime.DisposableEffect(key, idx, off) {
-        onDispose { ScrollMemory.putItem(key, idx, off) }
+    DisposableEffect(key, state) {
+        onDispose {
+            if (readyToSave[0] && state.layoutInfo.totalItemsCount > 0) {
+                ScrollMemory.putItem(key, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+            }
+        }
     }
     return state
 }

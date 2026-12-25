@@ -215,7 +215,9 @@ fun PhoneRoleplayChatScreen(
 
     // ---------------- 滚动跟随 ----------------
 
-    val listState = rememberLazyListState()
+    val rpScrollKey = "phone:roleplay:${current.id}"
+    val hasSavedScroll = remember(rpScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(rpScrollKey) }
+    val listState = com.dshwatch.ui.wear.rememberKeptLazyState(rpScrollKey)
     val atBottom by remember {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
@@ -223,12 +225,18 @@ fun PhoneRoleplayChatScreen(
             info.totalItemsCount == 0 || last >= info.totalItemsCount - 2
         }
     }
-    var landed by remember { mutableStateOf(false) }
-    LaunchedEffect(current.id) { landed = false }
-    LaunchedEffect(current.id, messages.size, messages.lastOrNull()?.id) {
+    var landed by remember(rpScrollKey) { mutableStateOf(hasSavedScroll) }
+    val lastMsgId = messages.lastOrNull()?.id
+    var seenMsgId by remember(rpScrollKey) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(rpScrollKey) ?: lastMsgId)
+    }
+    LaunchedEffect(current.id, messages.size, lastMsgId) {
         if (messages.isEmpty()) return@LaunchedEffect
+        val hasNewMsg = seenMsgId != lastMsgId
+        seenMsgId = lastMsgId
+        if (lastMsgId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(rpScrollKey, lastMsgId)
         val target = messages.size
-        val mine = messages.lastOrNull()?.role == Role.USER
+        val mine = hasNewMsg && messages.lastOrNull()?.role == Role.USER
         if (!landed) {
             listState.requestScrollToItem(target)
             landed = true

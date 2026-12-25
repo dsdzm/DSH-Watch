@@ -88,6 +88,16 @@ fun OnboardingScreen(container: AppContainer, settings: AppSettings) {
     val scope = rememberCoroutineScope()
     var step by rememberSaveable { mutableIntStateOf(0) }
 
+    if (com.dshwatch.ui.theme.isM3eUi) {
+        com.dshwatch.ui.m3e.screens.M3eOnboardingScreen(
+            container = container,
+            settings = settings,
+            step = step,
+            onStepChange = { step = it },
+        )
+        return
+    }
+
     val configuration = LocalConfiguration.current
     val detectedRound = runCatching { configuration.isScreenRound }.getOrDefault(false)
     val round = ScreenShapes.resolve(settings.screenShape, detectedRound)
@@ -201,7 +211,7 @@ fun OnboardingScreen(container: AppContainer, settings: AppSettings) {
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = bodyInset)
-                .wearVerticalScroll(rememberScrollState()),
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("onboarding:step:$step")),
         ) {
             when (step) {
                 0 -> DeviceStep(
@@ -370,49 +380,58 @@ private fun ShapeCard(
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Canvas(modifier = Modifier.size(54.dp)) {
-            val stroke = Stroke(width = 2.5f)
-            val strokeColor = if (active) {
-                Color(0xFF9EC1FF)
-            } else {
-                Color(0xFF8A8A92)
-            }
-            val inner = Color(0xFFB9C6D8)
-            if (round) {
-                drawCircle(color = strokeColor, radius = size.minDimension / 2f, style = stroke)
-                // 圆内三行示意文字：越靠边越短，正是圆形可用宽度收窄的样子
-                listOf(0.34f to 0.62f, 0.5f to 0.72f, 0.66f to 0.54f).forEach { (y, w) ->
-                    drawRoundRect(
-                        color = inner,
-                        topLeft = Offset(size.width * (0.5f - w / 2f), size.height * y),
-                        size = Size(size.width * w, size.height * 0.06f),
-                        cornerRadius = CornerRadius(6f, 6f),
-                    )
-                }
-            } else {
-                drawRoundRect(
-                    color = strokeColor,
-                    topLeft = Offset.Zero,
-                    size = size,
-                    cornerRadius = CornerRadius(size.width * 0.2f),
-                    style = stroke,
-                )
-                listOf(0.34f, 0.5f, 0.66f).forEachIndexed { i, y ->
-                    drawRoundRect(
-                        color = inner,
-                        topLeft = Offset(size.width * 0.18f, size.height * y),
-                        size = Size(size.width * if (i == 2) 0.4f else 0.64f, size.height * 0.06f),
-                        cornerRadius = CornerRadius(6f, 6f),
-                    )
-                }
-            }
-        }
+        OnboardingShapeThumb(round = round, active = active, size = 54.dp)
         Spacer(Modifier.height(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+internal fun OnboardingShapeThumb(
+    round: Boolean,
+    active: Boolean,
+    size: androidx.compose.ui.unit.Dp = 54.dp,
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val stroke = Stroke(width = 2.5f)
+        val strokeColor = if (active) {
+            Color(0xFF9EC1FF)
+        } else {
+            Color(0xFF8A8A92)
+        }
+        val inner = Color(0xFFB9C6D8)
+        if (round) {
+            drawCircle(color = strokeColor, radius = this.size.minDimension / 2f, style = stroke)
+            // 圆内三行示意文字：越靠边越短，正是圆形可用宽度收窄的样子
+            listOf(0.34f to 0.62f, 0.5f to 0.72f, 0.66f to 0.54f).forEach { (y, w) ->
+                drawRoundRect(
+                    color = inner,
+                    topLeft = Offset(this.size.width * (0.5f - w / 2f), this.size.height * y),
+                    size = Size(this.size.width * w, this.size.height * 0.06f),
+                    cornerRadius = CornerRadius(6f, 6f),
+                )
+            }
+        } else {
+            drawRoundRect(
+                color = strokeColor,
+                topLeft = Offset.Zero,
+                size = this.size,
+                cornerRadius = CornerRadius(this.size.width * 0.2f),
+                style = stroke,
+            )
+            listOf(0.34f, 0.5f, 0.66f).forEachIndexed { i, y ->
+                drawRoundRect(
+                    color = inner,
+                    topLeft = Offset(this.size.width * 0.18f, this.size.height * y),
+                    size = Size(this.size.width * if (i == 2) 0.4f else 0.64f, this.size.height * 0.06f),
+                    cornerRadius = CornerRadius(6f, 6f),
+                )
+            }
+        }
     }
 }
 
@@ -427,7 +446,7 @@ private fun ShapeCard(
 private fun SceneStep(selected: String, onPick: (String) -> Unit) {
     StepHeader("主要用来做什么？", "决定进 App 先进哪个界面，之后随时能在顶栏切换")
     Column(modifier = Modifier.fillMaxWidth()) {
-        SceneChoices.forEach { (id, label, hint) ->
+        OnboardingSceneChoices.forEach { (id, label, hint) ->
             val active = Scenes.of(selected) == id
             val src = remember(id) { MutableInteractionSource() }
             Row(
@@ -498,7 +517,7 @@ private fun SceneStep(selected: String, onPick: (String) -> Unit) {
     }
 }
 
-private val SceneChoices = listOf(
+internal val OnboardingSceneChoices = listOf(
     Triple(Scenes.CODING, "编程 / 干活", "写代码、跑脚本、查资料、做任务"),
     Triple(Scenes.TAVERN, "角色扮演", "和角色聊天，看剧情怎么走"),
     Triple(Scenes.WRITING, "写作", "写小说、续写、整理设定"),
@@ -528,7 +547,7 @@ private fun LayoutStep(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LayoutThumb(layout = id, tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            OnboardingLayoutThumb(layout = id, tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -551,26 +570,30 @@ private fun LayoutStep(
 }
 
 @Composable
-private fun LayoutThumb(layout: String, tint: Color) {
-    Canvas(modifier = Modifier.size(36.dp)) {
+internal fun OnboardingLayoutThumb(
+    layout: String,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp = 36.dp,
+) {
+    Canvas(modifier = Modifier.size(size)) {
         when (layout) {
             ChatLayouts.BUBBLE -> {
-                drawRoundRect(tint.copy(alpha = 0.75f), Offset(0f, size.height * 0.12f), Size(size.width * 0.58f, size.height * 0.3f), CornerRadius(8f))
-                drawRoundRect(tint.copy(alpha = 0.35f), Offset(size.width * 0.3f, size.height * 0.56f), Size(size.width * 0.7f, size.height * 0.3f), CornerRadius(8f))
+                drawRoundRect(tint.copy(alpha = 0.75f), Offset(0f, this.size.height * 0.12f), Size(this.size.width * 0.58f, this.size.height * 0.3f), CornerRadius(8f))
+                drawRoundRect(tint.copy(alpha = 0.35f), Offset(this.size.width * 0.3f, this.size.height * 0.56f), Size(this.size.width * 0.7f, this.size.height * 0.3f), CornerRadius(8f))
             }
             ChatLayouts.CARD -> {
-                drawRoundRect(tint.copy(alpha = 0.3f), Offset.Zero, size, CornerRadius(7f))
-                drawRect(tint, Offset(2f, 4f), Size(2.5f, size.height - 8f))
-                drawRoundRect(tint.copy(alpha = 0.6f), Offset(size.width * 0.2f, size.height * 0.3f), Size(size.width * 0.6f, size.height * 0.1f), CornerRadius(4f))
-                drawRoundRect(tint.copy(alpha = 0.4f), Offset(size.width * 0.2f, size.height * 0.55f), Size(size.width * 0.45f, size.height * 0.1f), CornerRadius(4f))
+                drawRoundRect(tint.copy(alpha = 0.3f), Offset.Zero, this.size, CornerRadius(7f))
+                drawRect(tint, Offset(2f, 4f), Size(2.5f, this.size.height - 8f))
+                drawRoundRect(tint.copy(alpha = 0.6f), Offset(this.size.width * 0.2f, this.size.height * 0.3f), Size(this.size.width * 0.6f, this.size.height * 0.1f), CornerRadius(4f))
+                drawRoundRect(tint.copy(alpha = 0.4f), Offset(this.size.width * 0.2f, this.size.height * 0.55f), Size(this.size.width * 0.45f, this.size.height * 0.1f), CornerRadius(4f))
             }
             ChatLayouts.MINIMAL -> {
-                drawCircle(tint, 3f, Offset(4f, size.height * 0.2f))
+                drawCircle(tint, 3f, Offset(4f, this.size.height * 0.2f))
                 listOf(0.2f, 0.45f, 0.7f).forEachIndexed { i, y ->
                     drawRoundRect(
                         tint.copy(alpha = if (i == 0) 0.8f else 0.45f),
-                        Offset(size.width * 0.2f, size.height * y),
-                        Size(size.width * (if (i == 2) 0.45f else 0.72f), size.height * 0.09f),
+                        Offset(this.size.width * 0.2f, this.size.height * y),
+                        Size(this.size.width * (if (i == 2) 0.45f else 0.72f), this.size.height * 0.09f),
                         CornerRadius(3f),
                     )
                 }

@@ -109,7 +109,7 @@ fun M3eInputScreen(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val scrollState = rememberScrollState()
+    val scrollState = com.dshwatch.ui.wear.rememberKeptScrollState("m3e:input")
     val attachments = remember { mutableStateListOf<Attachment>() }
     var attachBusy by remember { mutableStateOf(false) }
     var attachNote by remember { mutableStateOf("") }

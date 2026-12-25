@@ -101,7 +101,7 @@ fun AboutScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("about"))
                 .padding(bottom = 8.dp),
         ) {
             Spacer(Modifier.height(6.dp))

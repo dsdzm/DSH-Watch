@@ -104,7 +104,7 @@ fun FishMomentsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("fish_moments"))
                 .padding(bottom = 16.dp),
         ) {
             if (loaded && moments.isEmpty()) {

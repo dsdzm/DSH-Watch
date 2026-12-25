@@ -130,7 +130,7 @@ fun FishSkinScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("fish_skin"))
                 .padding(bottom = 12.dp),
         ) {
             HintText("这些只影响养鱼这一页，别的页面不变。也可以在聊天里直接跟她说，例如「背景换成深蓝」。")

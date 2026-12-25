@@ -235,7 +235,9 @@ fun FishPhoneScreen(
     var input by remember { mutableStateOf("") }
     var showPicker by remember { mutableStateOf(false) }
     var showModel by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    val fishScrollKey = "phone:fish:${conversation?.id.orEmpty()}"
+    val hasSavedScroll = remember(fishScrollKey) { com.dshwatch.ui.wear.ScrollMemory.hasItem(fishScrollKey) }
+    val listState = com.dshwatch.ui.wear.rememberKeptLazyState(fishScrollKey)
 
     /* 附件：和她聊天也能发照片、发文件 —— 她本来就"看得见"，只是以前界面没这个入口 */
     val attachments = remember { mutableStateListOf<Attachment>() }
@@ -311,17 +313,24 @@ fun FishPhoneScreen(
             info.totalItemsCount == 0 || last >= info.totalItemsCount - 2
         }
     }
-    var landed by remember { mutableStateOf(false) }
+    var landed by remember(fishScrollKey) { mutableStateOf(hasSavedScroll) }
     // revealed 的值变化不会改变 size，单独取一个和当 key，否则气泡发出来不跟着滚
     val revealedTick = reveal.revealed.values.sum()
-    LaunchedEffect(messages.size, reveal.typingId, revealedTick, live.text.length) {
+    val lastMsgId = messages.lastOrNull()?.id
+    var seenMsgId by remember(fishScrollKey) {
+        mutableStateOf(com.dshwatch.ui.wear.ScrollMemory.markerOf(fishScrollKey) ?: lastMsgId)
+    }
+    LaunchedEffect(ready, messages.size, lastMsgId, reveal.typingId, revealedTick, live.text.length) {
         if (!ready) return@LaunchedEffect
+        val hasNewMsg = seenMsgId != lastMsgId
+        seenMsgId = lastMsgId
+        if (lastMsgId != null) com.dshwatch.ui.wear.ScrollMemory.putMarker(fishScrollKey, lastMsgId)
         if (!landed) {
             runCatching { listState.scrollToItem(if (messages.isEmpty()) 0 else messages.size) }
             landed = true
             return@LaunchedEffect
         }
-        if (!atBottom) return@LaunchedEffect
+        if (!hasNewMsg && !atBottom) return@LaunchedEffect
         runCatching { listState.scrollToItem(if (messages.isEmpty()) 0 else messages.size) }
     }
 

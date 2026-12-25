@@ -132,7 +132,7 @@ fun GroupChatScreen(nav: WatchNavigator) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("about:group_chat"))
                 .padding(bottom = 10.dp),
         ) {
             Spacer(Modifier.height(4.dp))
@@ -186,7 +186,7 @@ fun DonateScreen(nav: WatchNavigator) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("about:donate"))
                 .padding(bottom = 10.dp),
         ) {
             Spacer(Modifier.height(4.dp))
@@ -238,7 +238,7 @@ fun ThanksScreen(nav: WatchNavigator) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .wearVerticalScroll(rememberScrollState())
+                .wearVerticalScroll(com.dshwatch.ui.wear.rememberKeptScrollState("about:thanks"))
                 .padding(bottom = 10.dp),
         ) {
             Spacer(Modifier.height(4.dp))

@@ -91,7 +91,7 @@ fun M3eSessionsScreen(
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    val listState = rememberM3eListState()
+    val listState = rememberM3eListState(key = "m3e:sessions:$filterScene:$filterCardId")
     val jumpToMain = com.dshwatch.ui.m3e.LocalM3eJumpToMain.current
     val filtered = filterScene.isNotBlank()
 
