@@ -17,8 +17,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dshwatch.core.AppContainer
 import com.dshwatch.domain.model.AppSettings
-import com.dshwatch.net.qq.sso.QqSessionStore
-import com.dshwatch.net.qq.sso.watchDeviceOrNull
 import com.dshwatch.service.QqService
 import com.dshwatch.ui.components.GlassDialog
 import com.dshwatch.ui.components.GlassDialogButton
@@ -55,18 +53,8 @@ internal fun QqGroup(
     /** 测试连接的结果；空串表示没有弹窗 */
     var probe by remember { mutableStateOf("") }
 
-    /** 是否显示扫码登录弹窗 */
-    var showLogin by remember { mutableStateOf(false) }
     var probing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    // 直连登录的票据存在加密区；登录弹窗关闭后重新读一次，状态才会跟着变
-    val sessionStore = remember(container) { QqSessionStore(container.keyStore) }
-    var session by remember { mutableStateOf(sessionStore.load()) }
-
-    /** 直连链路自检的输出；非空时弹窗展示 */
-    var selfTest by remember { mutableStateOf<String?>(null) }
-    var testing by remember { mutableStateOf(false) }
 
     fun setEnabled(on: Boolean) {
         update { it.copy(qq = it.qq.copy(enabled = on)) }
@@ -96,108 +84,6 @@ internal fun QqGroup(
             },
             checked = cfg.enabled,
             onCheckedChange = { setEnabled(it) },
-        )
-    }
-
-    SectionHeader(if (s.isChinese) "直连登录（实验）" else "Direct sign-in (experimental)")
-    SettingCard {
-        if (session == null) {
-            SettingRow(
-                title = if (s.isChinese) "扫码登录 QQ" else "Sign in with QQ",
-                subtitle = if (s.isChinese) {
-                    "手表协议；不经过后端，登录态加密存在本机"
-                } else {
-                    "watch protocol, no backend"
-                },
-                trailing = "›",
-                onClick = { showLogin = true },
-            )
-        } else {
-            val s0 = session!!
-            SettingRow(
-                title = if (s.isChinese) "已登录 · ${s0.uin}" else "Signed in · ${s0.uin}",
-                subtitle = buildString {
-                    if (s0.nick.isNotBlank()) append(s0.nick).append(" · ")
-                    val age = s0.ageDays()
-                    append(
-                        when {
-                            !s0.usable -> if (s.isChinese) "票据不完整，需要重新扫码" else "incomplete"
-                            age <= 0 -> if (s.isChinese) "今天登录" else "today"
-                            else -> if (s.isChinese) "${age} 天前登录" else "$age d ago"
-                        },
-                    )
-                },
-                trailing = if (s.isChinese) "退出" else "Sign out",
-                onClick = {
-                    sessionStore.clear()
-                    session = null
-                },
-            )
-            SettingRow(
-                title = if (s.isChinese) "重新扫码" else "Scan again",
-                subtitle = if (s.isChinese) "换号，或票据过期后重登" else "switch account or refresh",
-                trailing = "›",
-                onClick = { showLogin = true },
-            )
-            SettingRow(
-                title = if (s.isChinese) "连接自检" else "Connection self-test",
-                subtitle = if (testing) {
-                    if (s.isChinese) "正在连接…" else "connecting…"
-                } else if (s.isChinese) {
-                    "验证长连接、心跳、取消息三步"
-                } else {
-                    "long connection, heartbeat, message sync"
-                },
-                trailing = "›",
-                onClick = {
-                    val dev = cfg.watchDeviceOrNull()
-                    if (dev == null) {
-                        selfTest = if (s.isChinese) "设备指纹丢失，先重新扫码" else "device id missing"
-                        return@SettingRow
-                    }
-                    testing = true
-                    scope.launch {
-                        val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            com.dshwatch.net.qq.msf.directSelfTest(s0, dev, cfg.privatePeer.toLongOrNull())
-                        }
-                        selfTest = report
-                        testing = false
-                    }
-                },
-            )
-        }
-    }
-
-    if (showLogin) {
-        QqWatchLoginDialog(
-            settings = settings,
-            update = update,
-            container = container,
-            onClose = {
-                showLogin = false
-                session = sessionStore.load()
-            },
-        )
-    }
-
-    selfTest?.let { report ->
-        GlassDialog(
-            onDismissRequest = { selfTest = null },
-            title = if (s.isChinese) "连接自检" else "Self-test",
-            content = {
-                Text(
-                    text = report,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            },
-            buttons = {
-                GlassDialogButton(
-                    label = if (s.isChinese) "关闭" else "Close",
-                    primary = true,
-                    onClick = { selfTest = null },
-                )
-            },
         )
     }
 
@@ -462,7 +348,6 @@ internal fun QqGroup(
     if (editing.isNotEmpty()) {
         val title = when (editing) {
             FIELD_URL -> if (s.isChinese) "QQMax 本机桥地址" else "QQMax bridge address"
-            FIELD_TOKEN -> if (s.isChinese) "访问令牌" else "Access token"
             FIELD_SELF -> if (s.isChinese) "我的 QQ 号" else "My QQ id"
             FIELD_PRIVATE -> if (s.isChinese) "对方 QQ 号" else "Contact QQ id"
             FIELD_GROUP -> if (s.isChinese) "群号" else "Group id"
@@ -470,7 +355,6 @@ internal fun QqGroup(
         }
         val initial = when (editing) {
             FIELD_URL -> cfg.baseUrl
-            FIELD_TOKEN -> cfg.token
             FIELD_SELF -> cfg.selfId
             FIELD_PRIVATE -> cfg.privatePeer
             FIELD_GROUP -> cfg.groupPeer
@@ -493,7 +377,6 @@ internal fun QqGroup(
                     value = value,
                     onValueChange = { value = it },
                     placeholder = placeholder,
-                    isSecret = editing == FIELD_TOKEN,
                 )
             },
             buttons = {
@@ -507,7 +390,6 @@ internal fun QqGroup(
                             it.copy(
                                 qq = when (editing) {
                                     FIELD_URL -> it.qq.copy(baseUrl = v)
-                                    FIELD_TOKEN -> it.qq.copy(token = v)
                                     FIELD_SELF -> it.qq.copy(selfId = v)
                                     FIELD_PRIVATE -> it.qq.copy(privatePeer = v)
                                     FIELD_GROUP -> it.qq.copy(groupPeer = v)
@@ -526,7 +408,6 @@ internal fun QqGroup(
 }
 
 private const val FIELD_URL = "url"
-private const val FIELD_TOKEN = "token"
 private const val FIELD_SELF = "self"
 private const val FIELD_PRIVATE = "private"
 private const val FIELD_GROUP = "group"

@@ -619,26 +619,47 @@ fun AgentModeDialog(
     onDismiss: () -> Unit,
 ) {
     val s: AppStrings = LocalStrings.current
+    val body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        AgentMode.entries.forEach { mode ->
+            GlassDialogRow(
+                title = mode.label,
+                subtitle = mode.desc,
+                selected = mode == current,
+                onClick = { onPickMode(mode) },
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = s.entryAgentStepsDesc,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    }
+    if (com.dshwatch.ui.theme.isM3eUi) {
+        com.dshwatch.ui.m3e.M3eDialog(
+            onDismissRequest = onDismiss,
+            title = s.groupAgent,
+            edgeButton = {
+                androidx.wear.compose.material3.AlertDialogDefaults.EdgeButton(
+                    onClick = onDismiss,
+                ) {
+                    androidx.wear.compose.material3.Text(
+                        text = s.done,
+                        style = androidx.wear.compose.material3.MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            },
+            content = body,
+            buttons = {},
+        )
+        return
+    }
     GlassDialog(
         onDismissRequest = onDismiss,
         title = s.groupAgent,
         maxContentHeight = 250,
-        content = {
-            AgentMode.entries.forEach { mode ->
-                GlassDialogRow(
-                    title = mode.label,
-                    subtitle = mode.desc,
-                    selected = mode == current,
-                    onClick = { onPickMode(mode) },
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = s.entryAgentStepsDesc,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        },
+        content = body,
         buttons = { GlassDialogButton(s.done, primary = true, onClick = onDismiss) },
     )
 }
@@ -659,21 +680,42 @@ fun FoldRatioDialog(
     // 0 单独摆出来，其余按百分比。顺序固定，不跟着 current 变 ——
     // 选项会跳位置的选择器，点第二次就点错了
     val options = listOf(0f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f)
+    val body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        options.forEach { ratio ->
+            val label = if (ratio <= 0f) s.agentFoldOff else "${(ratio * 100).toInt()}%"
+            GlassDialogRow(
+                title = label,
+                subtitle = if (ratio <= 0f) s.agentFoldHint else "",
+                selected = kotlin.math.abs(ratio - current) < 0.001f,
+                onClick = { onPick(ratio) },
+            )
+        }
+    }
+    if (com.dshwatch.ui.theme.isM3eUi) {
+        com.dshwatch.ui.m3e.M3eDialog(
+            onDismissRequest = onDismiss,
+            title = s.agentFold,
+            edgeButton = {
+                androidx.wear.compose.material3.AlertDialogDefaults.EdgeButton(
+                    onClick = onDismiss,
+                ) {
+                    androidx.wear.compose.material3.Text(
+                        text = s.done,
+                        style = androidx.wear.compose.material3.MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            },
+            content = body,
+            buttons = {},
+        )
+        return
+    }
     GlassDialog(
         onDismissRequest = onDismiss,
         title = s.agentFold,
         maxContentHeight = 300,
-        content = {
-            options.forEach { ratio ->
-                val label = if (ratio <= 0f) s.agentFoldOff else "${(ratio * 100).toInt()}%"
-                GlassDialogRow(
-                    title = label,
-                    subtitle = if (ratio <= 0f) s.agentFoldHint else "",
-                    selected = kotlin.math.abs(ratio - current) < 0.001f,
-                    onClick = { onPick(ratio) },
-                )
-            }
-        },
+        content = body,
         buttons = { GlassDialogButton(s.done, primary = true, onClick = onDismiss) },
     )
 }

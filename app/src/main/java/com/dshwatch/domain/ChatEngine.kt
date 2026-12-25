@@ -704,15 +704,16 @@ class ChatEngine(
          * 想从零开始，在供应商页解除绑定即可。
          */
         val remote = if (p?.isDshServer == true) p.lastRemoteSession else ""
+        val effectiveTitle = title.ifBlank { "新对话" }
         val conv = ConversationStore.newConversation(
             providerId = p?.id.orEmpty(),
             model = p?.defaultModel.orEmpty(),
             presetId = p?.presetId ?: settings.activePresetId,
+            title = effectiveTitle,
             remoteSessionId = remote,
         ).copy(
             scene = com.dshwatch.domain.roleplay.Scenes.of(scene),
             roleCardId = roleCardId,
-            title = title.ifBlank { "新对话" },
         )
         // ⚠️ 这里**不落盘**。
         //
@@ -1308,7 +1309,15 @@ class ChatEngine(
             media = listOf(placeholder),
         )
 
-        if (conv.title.isBlank() || conv.title == "新对话") conv = conv.copy(title = autoTitle(text))
+        if (conv.title.isBlank() || conv.title == "新对话") {
+            val newTitle = autoTitle(text)
+            val newWorkDir = if (conv.workDir.startsWith("${ConversationStore.WORKSPACE_ROOT_DIR}/")) {
+                store.resolveUniqueWorkDir(conv.id, newTitle)
+            } else {
+                conv.workDir
+            }
+            conv = conv.copy(title = newTitle, workDir = newWorkDir)
+        }
         conv = conv.copy(
             providerId = provider.id,
             model = model,
@@ -1538,7 +1547,15 @@ class ChatEngine(
         // 2) 标题（用首条用户消息，不额外消耗 token）。主动发言没有用户消息，跳过
         if (proactiveHint == null && (conv.title.isBlank() || conv.title == "新对话")) {
             val seed = workingList.firstOrNull { it.role == Role.USER }?.content.orEmpty()
-            if (seed.isNotBlank()) conv = conv.copy(title = autoTitle(seed))
+            if (seed.isNotBlank()) {
+                val newTitle = autoTitle(seed)
+                val newWorkDir = if (conv.workDir.startsWith("${ConversationStore.WORKSPACE_ROOT_DIR}/")) {
+                    store.resolveUniqueWorkDir(conv.id, newTitle)
+                } else {
+                    conv.workDir
+                }
+                conv = conv.copy(title = newTitle, workDir = newWorkDir)
+            }
         }
         conv = conv.copy(
             providerId = provider.id,
@@ -2558,7 +2575,19 @@ class ChatEngine(
                     is ChatEvent.Title -> {
                         val conv = _conversation.value
                         if (conv != null && event.title.isNotBlank()) {
-                            _conversation.value = conv.copy(title = event.title)
+                            val newWorkDir = if (conv.workDir.startsWith("${ConversationStore.WORKSPACE_ROOT_DIR}/")) {
+                                store.resolveUniqueWorkDir(conv.id, event.title)
+                            } else {
+                                conv.workDir
+                            }
+                            if (newWorkDir != conv.workDir) {
+                                store.workspace?.let { ws ->
+                                    if (ws.exists(conv.workDir) && !ws.exists(newWorkDir)) {
+                                        ws.move(conv.workDir, newWorkDir)
+                                    }
+                                }
+                            }
+                            _conversation.value = conv.copy(title = event.title, workDir = newWorkDir)
                         }
                     }
 

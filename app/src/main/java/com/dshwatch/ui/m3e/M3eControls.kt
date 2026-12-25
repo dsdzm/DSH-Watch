@@ -578,21 +578,26 @@ fun M3eEdgeButton(
         enabled = enabled,
         colors = colors,
     ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(EdgeButtonDefaults.iconSizeFor(buttonSize)),
-            )
-            if (text.isNotBlank()) Spacer(Modifier.width(6.dp))
-        }
-        if (text.isNotBlank()) {
-            Text(
-                text = text,
-                style = W3.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(EdgeButtonDefaults.iconSizeFor(buttonSize)),
+                )
+                if (text.isNotBlank()) Spacer(Modifier.width(6.dp))
+            }
+            if (text.isNotBlank()) {
+                Text(
+                    text = text,
+                    style = W3.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -903,6 +908,9 @@ fun M3eActionSheetDialog(
                 )
             }
         }
+        item(key = "__edge_spacer__") {
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
@@ -910,28 +918,33 @@ fun M3eActionSheetDialog(
  * 通用 M3E 对话框（兼容全项目 `GlassDialog` 分派与自定义表单弹窗）。
  *
  * 将正文放到官方 `AlertDialog` 的可滚动 `ScalingLazyListScope` 槽中，避免长内容被截断；
- * 底部 `confirmButton` 强制先包 `Column(fillMaxWidth)` 以防止多个整宽按钮在 `RowScope` 中被横向挤出。
+ * 底部使用官方贴弧 `AlertDialogDefaults.EdgeButton`。
  */
 @Composable
 fun M3eDialog(
     onDismissRequest: () -> Unit,
     title: String? = null,
     @Suppress("UNUSED_PARAMETER") maxContentHeight: Int = 300,
+    edgeButton: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
     buttons: @Composable () -> Unit,
 ) {
+    val s = com.dshwatch.ui.i18n.LocalStrings.current
     AlertDialog(
         visible = true,
         onDismissRequest = onDismissRequest,
-        confirmButton = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+        edgeButton = edgeButton ?: {
+            AlertDialogDefaults.EdgeButton(
+                onClick = onDismissRequest,
+                colors = ButtonDefaults.filledTonalButtonColors(),
             ) {
-                buttons()
+                Text(
+                    text = s.close,
+                    style = W3.typography.labelMedium,
+                    maxLines = 1,
+                )
             }
         },
-        dismissButton = {},
         title = {
             if (title != null) {
                 Text(
@@ -949,6 +962,17 @@ fun M3eDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     content = content,
                 )
+            }
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    buttons()
+                }
+            }
+            item(key = "__edge_spacer__") {
+                Spacer(Modifier.height(12.dp))
             }
         },
     )

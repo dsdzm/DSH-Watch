@@ -137,15 +137,11 @@ class M3eThemeTest {
             .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
             .replace(Regex("//[^\\n]*"), "")
 
-        val slot = src.substringAfter("confirmButton = {").substringBefore("dismissButton")
-        assertThat(slot).isNotEmpty()
+        val dialogFn = src.substringAfter("fun M3eDialog(").substringBefore("fun M3eConfirmDialog(")
+        assertTrue("M3eDialog 必须使用贴弧 edgeButton", dialogFn.contains("edgeButton ="))
         assertTrue(
-            "confirmButton 是 RowScope：必须用 Column(fillMaxWidth) 包住 buttons()，否则第二颗按钮会被挤出行外",
-            slot.contains("Column(") && slot.contains("buttons()"),
-        )
-        assertTrue(
-            "fillMaxWidth 少了就等于把整行让给第一个按钮",
-            slot.contains("fillMaxWidth"),
+            "M3eDialog 的 buttons() 必须放在 Column(fillMaxWidth) 中竖排",
+            dialogFn.contains("Column(") && dialogFn.contains("buttons()") && dialogFn.contains("fillMaxWidth"),
         )
     }
 

@@ -12,6 +12,7 @@ import com.dshwatch.ui.m3e.screens.M3eSessionsScreen
 import com.dshwatch.ui.m3e.screens.M3eSettingsScreen
 import com.dshwatch.ui.m3e.screens.M3eTavernScreen
 import com.dshwatch.ui.m3e.screens.M3eUsageScreen
+import com.dshwatch.ui.m3e.screens.M3eWorkspaceScreen
 import com.dshwatch.ui.m3e.screens.M3eWritingScreen
 import com.dshwatch.ui.nav.Screen
 import com.dshwatch.ui.nav.WatchNavigator
@@ -89,6 +90,11 @@ fun M3ePage(
 
         Screen.RoleplayChat -> {
             M3eRoleplayChatScreen(container = container, settings = settings, nav = nav)
+            return true
+        }
+
+        Screen.Workspace -> {
+            M3eWorkspaceScreen(container = container, nav = nav)
             return true
         }
 

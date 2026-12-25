@@ -557,6 +557,9 @@ class AppContainer(private val app: Context) {
             // 现在既不再产生，也要把历史存量收干净。
             val removed = conversationStore.pruneEmpty()
             if (removed > 0) Logx.d("AppContainer", "清理了 $removed 个空会话")
+            conversationStore.workspace = workspaceStore
+            val migrated = conversationStore.migrateWorkDirsToTitles(workspaceStore)
+            if (migrated > 0) Logx.d("AppContainer", "已按对话标题迁移 $migrated 个工作空间目录")
         }
         appScope.launch {
             // 先把历史脏数据搬回正确位置：早期版本会把模型给的绝对路径当成相对路径，

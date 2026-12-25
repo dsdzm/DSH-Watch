@@ -44,6 +44,10 @@ class ConversationStore(
     private fun tail(id: String) = File(dir, "$id.tail")
     private val mutex = Mutex()
 
+    /** 可选关联的工作空间存储：标题变更或迁移时同步重命名 `progress/<标题>` 目录。 */
+    @Volatile
+    var workspace: com.dshwatch.data.workspace.WorkspaceStore? = null
+
     private var indexCache: MutableList<Conversation>? = null
 
     init {
@@ -168,20 +172,87 @@ class ConversationStore(
     }
 
     suspend fun rename(id: String, title: String): Unit = withContext(io) {
+        var movePair: Pair<String, String>? = null
         mutex.withLock {
             val idx = readIndexLocked()
             val pos = idx.indexOfFirst { it.id == id }
             if (pos < 0) return@withLock
-            idx[pos] = idx[pos].copy(title = title, updatedAt = System.currentTimeMillis())
+            val current = idx[pos]
+            val newWorkDir = if (current.workDir.startsWith("$WORKSPACE_ROOT_DIR/")) {
+                resolveUniqueWorkDirLocked(id, title, idx)
+            } else {
+                current.workDir
+            }
+            if (newWorkDir != current.workDir && current.workDir.startsWith("$WORKSPACE_ROOT_DIR/")) {
+                movePair = current.workDir to newWorkDir
+            }
+            val updated = current.copy(
+                title = title,
+                workDir = newWorkDir,
+                updatedAt = System.currentTimeMillis(),
+            )
+            idx[pos] = updated
             writeIndexLocked(idx)
             val stored = file(id)
             if (stored.exists()) {
                 runCatching {
                     val sc = readConversation(stored)
-                    writeConversation(stored, sc.copy(meta = sc.meta.copy(title = title)))
+                    writeConversation(
+                        stored,
+                        sc.copy(meta = sc.meta.copy(title = title, workDir = newWorkDir)),
+                    )
                 }
             }
         }
+        val (oldDir, newDir) = movePair ?: return@withContext
+        workspace?.let { ws ->
+            if (ws.exists(oldDir) && !ws.exists(newDir)) {
+                ws.move(oldDir, newDir)
+            }
+        }
+    }
+
+    /** 为会话计算不与现有会话冲突的 `progress/<标题>` 工作目录。 */
+    suspend fun resolveUniqueWorkDir(id: String, title: String): String = withContext(io) {
+        mutex.withLock {
+            resolveUniqueWorkDirLocked(id, title, readIndexLocked())
+        }
+    }
+
+    /**
+     * 将存量会话的默认工作目录（如旧版 `progress/<id前6位>`）按当前对话标题迁移。
+     */
+    suspend fun migrateWorkDirsToTitles(ws: com.dshwatch.data.workspace.WorkspaceStore): Int = withContext(io) {
+        val pendingMoves = mutableListOf<Pair<String, String>>()
+        val updatedCount = mutex.withLock {
+            val idx = readIndexLocked()
+            var changed = 0
+            for (i in idx.indices) {
+                val conv = idx[i]
+                if (!conv.workDir.startsWith("$WORKSPACE_ROOT_DIR/")) continue
+                val target = resolveUniqueWorkDirLocked(conv.id, conv.title, idx)
+                if (target == conv.workDir) continue
+                pendingMoves.add(conv.workDir to target)
+                val updated = conv.copy(workDir = target)
+                idx[i] = updated
+                val stored = file(conv.id)
+                if (stored.exists()) {
+                    runCatching {
+                        val sc = readConversation(stored)
+                        writeConversation(stored, sc.copy(meta = sc.meta.copy(workDir = target)))
+                    }
+                }
+                changed++
+            }
+            if (changed > 0) writeIndexLocked(idx)
+            changed
+        }
+        for ((oldDir, newDir) in pendingMoves) {
+            if (ws.exists(oldDir) && !ws.exists(newDir)) {
+                ws.move(oldDir, newDir)
+            }
+        }
+        updatedCount
     }
 
     /** 改会话的元信息（标题除外，标题走 rename）。主要用于切换工作目录。 */
@@ -247,6 +318,24 @@ class ConversationStore(
 
     // ---------------- 内部 ----------------
 
+    private fun resolveUniqueWorkDirLocked(
+        id: String,
+        title: String,
+        idx: List<Conversation>,
+    ): String {
+        val base = defaultWorkDir(id, title)
+        val hasConflict = idx.any { it.id != id && it.workDir.equals(base, ignoreCase = true) }
+        if (!hasConflict) return base
+        val suffix = id.take(4).ifBlank { "1" }
+        var candidate = "$base-$suffix"
+        var n = 2
+        while (idx.any { it.id != id && it.workDir.equals(candidate, ignoreCase = true) }) {
+            candidate = "$base-$suffix-$n"
+            n++
+        }
+        return candidate
+    }
+
     private fun file(id: String) = File(dir, "$id.json")
 
     private fun readIndexLocked(): MutableList<Conversation> {
@@ -311,13 +400,28 @@ class ConversationStore(
         /** 会话工作目录的上级目录名 */
         const val WORKSPACE_ROOT_DIR = "progress"
 
+        private val UNSAFE_DIR_CHARS = Regex("[/\\\\:*?\"<>|\\p{Cntrl}]+")
+        private val MULTI_SPACES = Regex("\\s+")
+
+        /** 将对话标题清洗为安全、简洁的目录名。 */
+        fun sanitizeWorkDirName(title: String): String {
+            val cleaned = title.trim()
+                .replace(UNSAFE_DIR_CHARS, "_")
+                .replace(MULTI_SPACES, " ")
+                .trim(' ', '.', '_')
+                .take(40)
+                .trim(' ', '.', '_')
+            return if (cleaned == "." || cleaned == "..") "" else cleaned
+        }
+
         /**
-         * 新会话的默认工作目录：`progress/<id 前 6 位>`。
-         *
-         * 用 id 而不是标题来命名 —— 标题随时会改、还可能带中文和空格，
-         * 拿它当目录名既不稳定也不好看；而 id 前缀一次生成就再也不变。
+         * 新会话的默认工作目录：`progress/<对话标题>`（标题为空或全非法字符时回退 `<id 前 6 位>`）。
          */
-        fun defaultWorkDir(id: String): String = "$WORKSPACE_ROOT_DIR/" + id.take(6)
+        fun defaultWorkDir(id: String, title: String = ""): String {
+            val clean = sanitizeWorkDirName(title)
+            val folder = clean.ifBlank { id.take(6).ifBlank { "chat" } }
+            return "$WORKSPACE_ROOT_DIR/$folder"
+        }
 
         fun newConversation(
             providerId: String,
@@ -336,7 +440,7 @@ class ConversationStore(
                 providerId = providerId,
                 model = model,
                 presetId = presetId,
-                workDir = defaultWorkDir(id),
+                workDir = defaultWorkDir(id, title),
                 remoteSessionId = remoteSessionId,
             )
         }

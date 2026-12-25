@@ -414,6 +414,18 @@ fun M3eSessionsScreen(
         M3eDialog(
             onDismissRequest = { renameTarget = null },
             title = s.renameSession,
+            edgeButton = {
+                androidx.wear.compose.material3.AlertDialogDefaults.EdgeButton(
+                    onClick = { renameTarget = null },
+                    colors = androidx.wear.compose.material3.ButtonDefaults.filledTonalButtonColors(),
+                ) {
+                    Text(
+                        text = s.cancel,
+                        style = W3.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            },
             content = {
                 OutlinedTextField(
                     value = value,
@@ -435,7 +447,6 @@ fun M3eSessionsScreen(
                     }
                     renameTarget = null
                 }
-                M3eDialogAction(s.cancel, primary = false) { renameTarget = null }
             },
         )
     }

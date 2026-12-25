@@ -861,6 +861,18 @@ private fun M3eEditPromptDialog(
     M3eDialog(
         onDismissRequest = onDismiss,
         title = "编辑这条提问",
+        edgeButton = {
+            androidx.wear.compose.material3.AlertDialogDefaults.EdgeButton(
+                onClick = onDismiss,
+                colors = androidx.wear.compose.material3.ButtonDefaults.filledTonalButtonColors(),
+            ) {
+                Text(
+                    text = s.cancel,
+                    style = W3.typography.labelMedium,
+                    maxLines = 1,
+                )
+            }
+        },
         content = {
             OutlinedTextField(
                 value = draft,
@@ -882,7 +894,6 @@ private fun M3eEditPromptDialog(
                 val text = draft.trim()
                 if (text.isNotBlank()) onConfirm(text)
             }
-            M3eDialogAction(s.cancel, primary = false) { onDismiss() }
         },
     )
 }

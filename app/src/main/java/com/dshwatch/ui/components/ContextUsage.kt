@@ -224,6 +224,27 @@ fun ContextUsageDialog(
     onDismiss: () -> Unit,
 ) {
     val s = LocalStrings.current
+    if (com.dshwatch.ui.theme.isM3eUi) {
+        com.dshwatch.ui.m3e.M3eDialog(
+            onDismissRequest = onDismiss,
+            title = s.ctxTitle,
+            edgeButton = {
+                androidx.wear.compose.material3.AlertDialogDefaults.EdgeButton(
+                    onClick = onDismiss,
+                    colors = androidx.wear.compose.material3.ButtonDefaults.filledTonalButtonColors(),
+                ) {
+                    androidx.wear.compose.material3.Text(
+                        text = s.close,
+                        style = androidx.wear.compose.material3.MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            },
+            content = { ContextUsageCard(insight) },
+            buttons = {},
+        )
+        return
+    }
     GlassDialog(
         onDismissRequest = onDismiss,
         title = s.ctxTitle,

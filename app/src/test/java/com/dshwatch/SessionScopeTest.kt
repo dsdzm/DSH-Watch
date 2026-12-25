@@ -100,15 +100,15 @@ class SessionScopeTest {
 
     @Test
     fun `new conversation gets its own progress dir`() {
-        val conv = ConversationStore.newConversation("p1", "m1", "preset")
+        val conv = ConversationStore.newConversation("p1", "m1", "preset", title = "我的项目")
         assertThat(conv.workDir).startsWith(ConversationStore.WORKSPACE_ROOT_DIR + "/")
-        assertThat(conv.workDir.removePrefix("progress/")).isEqualTo(conv.id.take(6))
+        assertThat(conv.workDir.removePrefix("progress/")).isEqualTo("我的项目")
     }
 
     @Test
     fun `two conversations get different dirs`() {
-        val a = ConversationStore.newConversation("p", "m", "x")
-        val b = ConversationStore.newConversation("p", "m", "x")
+        val a = ConversationStore.newConversation("p", "m", "x", title = "项目A")
+        val b = ConversationStore.newConversation("p", "m", "x", title = "项目B")
         assertThat(a.workDir).isNotEqualTo(b.workDir)
     }
 
