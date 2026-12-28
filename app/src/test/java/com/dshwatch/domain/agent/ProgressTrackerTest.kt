@@ -61,12 +61,23 @@ class ProgressTrackerTest {
     }
 
     @Test
-    fun `two consecutive all-failed steps stall`() {
+    fun `three consecutive all-failed steps stall`() {
         val tracker = ProgressTracker()
         val failed = listOf(call("run_script", """{"code":"exit 1"}""", ToolStatus.FAILED))
 
-        tracker.record(failed)  // 第一次：allFailedStreak=1，还没到阈值
-        assertThat(tracker.record(failed)).isInstanceOf(stalled)
+        assertThat(tracker.record(failed)).isInstanceOf(noProgress)  // 1
+        assertThat(tracker.record(failed)).isInstanceOf(noProgress)  // 2
+        assertThat(tracker.record(failed)).isInstanceOf(stalled)     // 3 → 停
+    }
+
+    @Test
+    fun `stopOnAllFailed disabled does not stall on consecutive failures`() {
+        val tracker = ProgressTracker()
+        val failed = listOf(call("run_script", """{"code":"exit 1"}""", ToolStatus.FAILED))
+
+        repeat(5) {
+            assertThat(tracker.record(failed, stopOnAllFailed = false)).isNotInstanceOf(stalled)
+        }
     }
 
     @Test

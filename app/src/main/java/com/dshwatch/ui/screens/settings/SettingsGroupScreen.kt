@@ -333,6 +333,16 @@ private fun AbilityGroup(
             trailing = "∞",
             showDivider = true,
         )
+        SwitchRow(
+            title = if (s.isChinese) "连续 3 次工具失败停止" else "Stop after 3 failed tool steps",
+            subtitle = if (s.isChinese) {
+                "工具调用连续 3 步全部失败时自动停下"
+            } else {
+                "Stop automatically when 3 consecutive tool steps all fail"
+            },
+            checked = settings.stopOnConsecutiveToolFailures,
+            onCheckedChange = { v -> update { it.copy(stopOnConsecutiveToolFailures = v) } },
+        )
         SettingRow(
             title = s.agentFold,
             subtitle = s.agentFoldHint,

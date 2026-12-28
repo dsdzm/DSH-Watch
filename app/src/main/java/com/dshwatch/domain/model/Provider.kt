@@ -394,6 +394,8 @@ data class AppSettings(
     val agentMode: AgentMode = AgentMode.AUTO_ALL,
     /** 单次任务最多跑几步，防止在手表上无限循环烧 token */
     val maxAgentSteps: Int = 8,
+    /** 连续 3 步工具调用全部失败时是否自动停止 */
+    val stopOnConsecutiveToolFailures: Boolean = true,
     /**
      * 上下文折叠阈值：历史估算占用超过「模型窗口 × 这个比例」时，
      * 把更早的工具输出压成一行（`TokenEstimator.foldToBudget`）。

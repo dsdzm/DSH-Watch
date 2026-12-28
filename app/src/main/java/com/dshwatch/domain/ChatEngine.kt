@@ -2374,7 +2374,11 @@ class ChatEngine(
             // 设备操控期间不启用 —— 读屏两次内容相同是常态，见 ProgressTracker 的说明。
             val inDeviceSession =
                 com.dshwatch.domain.device.DeviceControlHub.state.value.running
-            val verdict = progressTracker?.record(executed, stallDetection = !inDeviceSession)
+            val verdict = progressTracker?.record(
+                executed,
+                stallDetection = !inDeviceSession,
+                stopOnAllFailed = settings.stopOnConsecutiveToolFailures,
+            )
             if (verdict is ProgressTracker.Verdict.Stalled) {
                 _banner.value = Banner(verdict.reason + "任务可能卡住了 —— 可以补充信息后继续。")
                 break

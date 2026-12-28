@@ -373,9 +373,6 @@ fun M3eChatScreen(
                             }
                         },
                     )
-                    banner?.let { b ->
-                        M3eBannerCard(text = b.text, onDismiss = { engine.dismissBanner() })
-                    }
                     if (hasArtifact) {
                         M3eTonalButton(
                             text = s.navWorkspace,
@@ -419,6 +416,12 @@ fun M3eChatScreen(
                     onOpenHtml = { html -> nav.push(Screen.HtmlView(html)) },
                     onScrollBy = { d -> listState.dispatchRawDelta(d) },
                 )
+            }
+
+            banner?.let { b ->
+                item(key = "__banner__") {
+                    M3eBannerCard(text = b.text, onDismiss = { engine.dismissBanner() })
+                }
             }
 
             item(key = "__tail__") { Spacer(Modifier.height(4.dp)) }
@@ -597,11 +600,25 @@ private fun M3eTurn(
 
     val allCalls = if (showWork) messages.flatMap { it.toolCalls } else emptyList()
     val showsWork = showWork && !isUser && (allCalls.isNotEmpty() || (settings.showReasoning && reasoning.isNotBlank()))
-
-    val htmlDoc = remember(body, isStreaming) {
-        if (isStreaming) null else com.dshwatch.ui.html.HtmlBlocks.findRenderable(body)
+    val segments = if (showsWork) {
+        com.dshwatch.ui.screens.chat.turnSegmentsOf(
+            messages = messages,
+            liveId = live?.messageId,
+            liveText = live?.text,
+            liveReasoning = live?.reasoning,
+            showReasoning = settings.showReasoning,
+        )
+    } else {
+        emptyList()
     }
-    val rawText = if (htmlDoc != null) com.dshwatch.ui.html.HtmlBlocks.strip(body, htmlDoc) else body
+    val lastTextSegment = segments.lastOrNull { it is com.dshwatch.ui.screens.chat.TurnSegment.Text }
+        as? com.dshwatch.ui.screens.chat.TurnSegment.Text
+    val displayBody = if (showsWork) lastTextSegment?.text.orEmpty() else body
+
+    val htmlDoc = remember(displayBody, isStreaming) {
+        if (isStreaming) null else com.dshwatch.ui.html.HtmlBlocks.findRenderable(displayBody)
+    }
+    val rawText = if (htmlDoc != null) com.dshwatch.ui.html.HtmlBlocks.strip(displayBody, htmlDoc) else displayBody
     val panelRes = remember(rawText, isStreaming) {
         if (isStreaming) Panels.Result(rawText, emptyList()) else Panels.extract(rawText)
     }
@@ -621,30 +638,12 @@ private fun M3eTurn(
         streamingLabel = if (reasoning.isNotBlank() && body.isBlank()) LocalStrings.current.thinking else LocalStrings.current.generating,
         stepIndex = if (single) last.stepIndex else 0,
         errorText = when {
-            !single -> ""
             last.status == MessageStatus.ERROR -> last.error.ifBlank { LocalStrings.current.sendFailed }
             last.status == MessageStatus.STOPPED -> LocalStrings.current.stopped
             else -> ""
         },
         onMore = if (canAct) ({ onOpenActions(body) }) else null,
     ) {
-        if (showsWork) {
-            AgentWorkBlock(
-                blockKey = messages.first().id,
-                steps = com.dshwatch.ui.screens.chat.workStepsOf(
-                    messages,
-                    liveId = live?.messageId,
-                    liveReasoning = reasoning,
-                ),
-                isStreaming = isStreaming,
-                showReasoning = settings.showReasoning,
-                sizeOf = { path -> artifactSizeOf(container, path) },
-                onOpenArtifact = onOpenArtifact,
-                onExportArtifact = onExportArtifact,
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-
         if (first.attachments.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 first.attachments.forEach { att ->
@@ -669,29 +668,67 @@ private fun M3eTurn(
             if (bodyText.isNotBlank()) Spacer(Modifier.height(6.dp))
         }
 
-        if (htmlDoc != null) {
-            com.dshwatch.ui.html.InlineHtml(
-                html = htmlDoc.html,
-                onOpenFull = onOpenHtml,
-                onDrag = onScrollBy,
-            )
-            if (bodyText.isNotBlank()) Spacer(Modifier.height(6.dp))
-        }
-
-        if (bodyText.isNotBlank()) {
-            SelectionContainer {
-                if (isUser) {
-                    Text(
-                        text = bodyText,
-                        style = W3.typography.bodyMedium,
-                        color = LocalContentColor.current,
+        if (showsWork) {
+            segments.forEachIndexed { idx, seg ->
+                if (idx > 0) Spacer(Modifier.height(6.dp))
+                when (seg) {
+                    is com.dshwatch.ui.screens.chat.TurnSegment.Work -> AgentWorkBlock(
+                        blockKey = seg.key,
+                        steps = seg.steps,
+                        isStreaming = isStreaming && idx == segments.lastIndex,
+                        showReasoning = settings.showReasoning,
+                        sizeOf = { path -> artifactSizeOf(container, path) },
+                        onOpenArtifact = onOpenArtifact,
+                        onExportArtifact = onExportArtifact,
                     )
-                } else {
-                    Box(modifier = Modifier.fillMaxWidth()) { MarkdownText(text = bodyText) }
+                    is com.dshwatch.ui.screens.chat.TurnSegment.Text -> {
+                        val isFinalText = seg.key == lastTextSegment?.key
+                        if (isFinalText && htmlDoc != null) {
+                            com.dshwatch.ui.html.InlineHtml(
+                                html = htmlDoc.html,
+                                onOpenFull = onOpenHtml,
+                                onDrag = onScrollBy,
+                            )
+                            if (bodyText.isNotBlank()) Spacer(Modifier.height(6.dp))
+                        }
+                        val textToRender = if (isFinalText) bodyText else seg.text
+                        if (textToRender.isNotBlank()) {
+                            SelectionContainer {
+                                Box(modifier = Modifier.fillMaxWidth()) { MarkdownText(text = textToRender) }
+                            }
+                        }
+                    }
                 }
             }
-        } else if (isStreaming) {
-            Text(text = "…", style = W3.typography.bodyMedium, color = W3.colorScheme.onSurfaceVariant)
+            if (segments.none { it is com.dshwatch.ui.screens.chat.TurnSegment.Text } && isStreaming) {
+                Spacer(Modifier.height(6.dp))
+                Text(text = "…", style = W3.typography.bodyMedium, color = W3.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            if (htmlDoc != null) {
+                com.dshwatch.ui.html.InlineHtml(
+                    html = htmlDoc.html,
+                    onOpenFull = onOpenHtml,
+                    onDrag = onScrollBy,
+                )
+                if (bodyText.isNotBlank()) Spacer(Modifier.height(6.dp))
+            }
+
+            if (bodyText.isNotBlank()) {
+                SelectionContainer {
+                    if (isUser) {
+                        Text(
+                            text = bodyText,
+                            style = W3.typography.bodyMedium,
+                            color = LocalContentColor.current,
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxWidth()) { MarkdownText(text = bodyText) }
+                    }
+                }
+            } else if (isStreaming) {
+                Text(text = "…", style = W3.typography.bodyMedium, color = W3.colorScheme.onSurfaceVariant)
+            }
         }
 
         panelRes.panels.forEach { p ->

@@ -834,12 +834,26 @@ private fun PhoneTurn(
     val allCalls = if (showWork) messages.flatMap { it.toolCalls } else emptyList()
     val showsWork = showWork && !isUser &&
         (allCalls.isNotEmpty() || (settings.showReasoning && reasoning.isNotBlank()))
+    val segments = if (showsWork) {
+        com.dshwatch.ui.screens.chat.turnSegmentsOf(
+            messages = messages,
+            liveId = live?.messageId,
+            liveText = live?.text,
+            liveReasoning = live?.reasoning,
+            showReasoning = settings.showReasoning,
+        )
+    } else {
+        emptyList()
+    }
+    val lastTextSegment = segments.lastOrNull { it is com.dshwatch.ui.screens.chat.TurnSegment.Text }
+        as? com.dshwatch.ui.screens.chat.TurnSegment.Text
+    val displayBody = if (showsWork) lastTextSegment?.text.orEmpty() else body
 
     // 三层解析与手表版同序：HTML → panel → 尾部选项
-    val htmlDoc = remember(body, isStreaming) {
-        if (isStreaming) null else com.dshwatch.ui.html.HtmlBlocks.findRenderable(body)
+    val htmlDoc = remember(displayBody, isStreaming) {
+        if (isStreaming) null else com.dshwatch.ui.html.HtmlBlocks.findRenderable(displayBody)
     }
-    val rawText = if (htmlDoc != null) com.dshwatch.ui.html.HtmlBlocks.strip(body, htmlDoc) else body
+    val rawText = if (htmlDoc != null) com.dshwatch.ui.html.HtmlBlocks.strip(displayBody, htmlDoc) else displayBody
     val panelRes = remember(rawText, isStreaming) {
         if (isStreaming) Panels.Result(rawText, emptyList()) else Panels.extract(rawText)
     }
@@ -913,21 +927,6 @@ private fun PhoneTurn(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (showsWork) {
-            AgentWorkBlock(
-                blockKey = first.id,
-                steps = workStepsOf(messages, liveId = live?.messageId, liveReasoning = reasoning),
-                isStreaming = isStreaming,
-                showReasoning = settings.showReasoning,
-                sizeOf = { path -> artifactSizeOf(container, path) },
-                onOpenArtifact = onOpenArtifact,
-                onExportArtifact = { },
-                // 产物挪到正文下面，见下面的 DeliveryList
-                showArtifacts = false,
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-
         if (!single && last.stepIndex > 0) {
             Text(
                 text = "第 ${last.stepIndex} 步",
@@ -941,26 +940,71 @@ private fun PhoneTurn(
             if (bodyText.isNotBlank()) Spacer(Modifier.height(8.dp))
         }
 
-        if (htmlDoc != null) {
-            com.dshwatch.ui.html.InlineHtml(
-                html = htmlDoc.html,
-                onOpenFull = onOpenHtml,
-                onDrag = onScrollBy,
-                maxHeight = 420.dp,
-            )
-            if (bodyText.isNotBlank()) Spacer(Modifier.height(8.dp))
-        }
-
-        if (bodyText.isNotBlank()) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                MarkdownText(text = bodyText)
+        if (showsWork) {
+            segments.forEachIndexed { idx, seg ->
+                if (idx > 0) Spacer(Modifier.height(8.dp))
+                when (seg) {
+                    is com.dshwatch.ui.screens.chat.TurnSegment.Work -> AgentWorkBlock(
+                        blockKey = seg.key,
+                        steps = seg.steps,
+                        isStreaming = isStreaming && idx == segments.lastIndex,
+                        showReasoning = settings.showReasoning,
+                        sizeOf = { path -> artifactSizeOf(container, path) },
+                        onOpenArtifact = onOpenArtifact,
+                        onExportArtifact = { },
+                        // 产物挪到正文下面，见下面的 DeliveryList
+                        showArtifacts = false,
+                    )
+                    is com.dshwatch.ui.screens.chat.TurnSegment.Text -> {
+                        val isFinalText = seg.key == lastTextSegment?.key
+                        if (isFinalText && htmlDoc != null) {
+                            com.dshwatch.ui.html.InlineHtml(
+                                html = htmlDoc.html,
+                                onOpenFull = onOpenHtml,
+                                onDrag = onScrollBy,
+                                maxHeight = 420.dp,
+                            )
+                            if (bodyText.isNotBlank()) Spacer(Modifier.height(8.dp))
+                        }
+                        val textToRender = if (isFinalText) bodyText else seg.text
+                        if (textToRender.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                MarkdownText(text = textToRender)
+                            }
+                        }
+                    }
+                }
             }
-        } else if (isStreaming) {
-            Text(
-                text = if (reasoning.isNotBlank()) s.thinking else s.generating,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (segments.none { it is com.dshwatch.ui.screens.chat.TurnSegment.Text } && isStreaming) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (reasoning.isNotBlank()) s.thinking else s.generating,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            if (htmlDoc != null) {
+                com.dshwatch.ui.html.InlineHtml(
+                    html = htmlDoc.html,
+                    onOpenFull = onOpenHtml,
+                    onDrag = onScrollBy,
+                    maxHeight = 420.dp,
+                )
+                if (bodyText.isNotBlank()) Spacer(Modifier.height(8.dp))
+            }
+
+            if (bodyText.isNotBlank()) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    MarkdownText(text = bodyText)
+                }
+            } else if (isStreaming) {
+                Text(
+                    text = if (reasoning.isNotBlank()) s.thinking else s.generating,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         /*
@@ -989,7 +1033,6 @@ private fun PhoneTurn(
         }
 
         when {
-            !single -> Unit
             last.status == MessageStatus.ERROR -> Text(
                 text = last.error.ifBlank { s.sendFailed },
                 style = MaterialTheme.typography.labelMedium,

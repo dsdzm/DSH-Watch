@@ -23,12 +23,15 @@ import com.dshwatch.domain.model.ToolStatus
  * - 同一个工具、同样的参数反复调 → 第 2 步起没有新指纹 → 累计无进展
  * - 连续 3 步无新指纹 → 判定停滞
  *
- * 另外一条独立判据：连续 2 步**全部失败**。这种步态不一定表现为"无新指纹"
+ * 另外一条独立判据：连续 3 步**全部失败**。这种步态不一定表现为"无新指纹"
  * （失败的调用根本不进指纹），但同样是卡住 —— 通常是参数写错或环境不对，重试也没用。
  *
  * 被拒绝的情况由 ChatEngine 自己处理（它要先把"被拒"回灌给模型一次），这里不重复判断。
  */
-class ProgressTracker(private val stallThreshold: Int = 3) {
+class ProgressTracker(
+    private val stallThreshold: Int = 3,
+    private val allFailedThreshold: Int = 3,
+) {
 
     /** 已经出现过的进展指纹 */
     private val seen = HashSet<String>()
@@ -55,8 +58,14 @@ class ProgressTracker(private val stallThreshold: Int = 3) {
      *   （列表没动、等待加载），按指纹判就是「连续无进展」，三步之后任务被
      *   强行掐断 —— 用户看到的是「AI 点了两下就说卡住了」。操控场景里
      *   有没有进展，模型自己从返回的屏幕就能判断，不需要这一层替它决定。
+     * @param stopOnAllFailed 是否启用「连续 3 步工具调用全部失败时自动停止」。
+     *   关闭后，全部失败的步骤不会触发停滞，也不会计入无进展计数，避免被后者兜底拦住。
      */
-    fun record(records: List<ToolCallRecord>, stallDetection: Boolean = true): Verdict {
+    fun record(
+        records: List<ToolCallRecord>,
+        stallDetection: Boolean = true,
+        stopOnAllFailed: Boolean = true,
+    ): Verdict {
         if (records.isEmpty()) return Verdict.Progress(0)
 
         val succeeded = records.filter { it.status == ToolStatus.SUCCESS }
@@ -73,8 +82,12 @@ class ProgressTracker(private val stallThreshold: Int = 3) {
         seen += fresh
 
         allFailedStreak = if (allFailed) allFailedStreak + 1 else 0
-        if (stallDetection && allFailedStreak >= 2) {
+        if (stallDetection && stopOnAllFailed && allFailedStreak >= allFailedThreshold) {
             return Verdict.Stalled("连续 $allFailedStreak 步的工具调用全部失败，已停下。")
+        }
+
+        if (allFailed && !stopOnAllFailed) {
+            return Verdict.NoProgress(noProgressStreak)
         }
 
         noProgressStreak = if (fresh.isEmpty()) noProgressStreak + 1 else 0

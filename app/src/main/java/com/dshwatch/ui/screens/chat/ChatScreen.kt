@@ -618,11 +618,6 @@ fun ChatScreen(
                         Spacer(Modifier.height(2.dp))
                     }
                 }
-
-                banner?.let { b ->
-                    BannerCard(text = b.text, onDismiss = { engine.dismissBanner() })
-                    Spacer(Modifier.height(4.dp))
-                }
                 }
             }
                 itemsIndexed(
@@ -710,6 +705,12 @@ fun ChatScreen(
                                 )
                             }
                         }
+                    }
+                }
+                banner?.let { b ->
+                    item(key = "__banner__") {
+                        BannerCard(text = b.text, onDismiss = { engine.dismissBanner() })
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
                 item(key = "__tail__") { Spacer(Modifier.height(6.dp)) }
@@ -1363,10 +1364,10 @@ private fun MessageItem(
             )
         }
 
-        if (!isUser && message.error.isNotBlank() && message.status == MessageStatus.ERROR) {
+        if (!isUser && message.status == MessageStatus.ERROR) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = message.error,
+                text = message.error.ifBlank { s.sendFailed },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -1433,11 +1434,31 @@ private fun AgentTurnItem(
         .mapNotNull { it.reasoning.takeIf { r -> r.isNotBlank() } }
         .joinToString("\n\n")
     // 交付物 = 终态（已落定、无待执行工具调用）那条消息的正文。
-    // 进行中的中间步骤正文不显示 —— 交付前前端只留工作流程卡片。
-    val answer = messages.lastOrNull {
-        it.toolCalls.isEmpty() && it.content.isNotBlank() &&
-            it.status != MessageStatus.STREAMING && it.status != MessageStatus.PENDING
-    }?.content.orEmpty()
+    // 中途进度正文按顺序单独放在对应工具链下方，不在工具链卡片里。
+    val segments = if (showWork) {
+        turnSegmentsOf(
+            messages = messages,
+            liveId = live?.messageId,
+            liveText = live?.text,
+            liveReasoning = live?.reasoning,
+            showReasoning = settings.showReasoning,
+        )
+    } else {
+        emptyList()
+    }
+    val lastTextSegment = segments.lastOrNull { it is TurnSegment.Text } as? TurnSegment.Text
+    val answer = if (showWork) {
+        lastTextSegment?.text.orEmpty()
+    } else {
+        messages.lastOrNull {
+            it.content.isNotBlank() && it.status != MessageStatus.PENDING
+        }?.content.orEmpty()
+    }
+    val copyAnswer = if (showWork) {
+        segments.filterIsInstance<TurnSegment.Text>().joinToString("\n\n") { it.text }.ifBlank { answer }
+    } else {
+        answer
+    }
     val hasError = last.status == MessageStatus.ERROR
 
     BubbleScaffold(
@@ -1472,35 +1493,7 @@ private fun AgentTurnItem(
             }
         },
     ) {
-        if (showWork) {
-            AgentWorkBlock(
-                blockKey = messages.first().id,
-                /*
-                 * `liveReasoning` 必须是 live 里的值。上一版传的是上面那段
-                 * 「已落盘 reasoning 的拼接」—— 流式中它还是空的，于是纯思考的
-                 * 那一轮拿到空 steps：标题写着「工作流程」，点开什么都没有。
-                 */
-                steps = workStepsOf(
-                    messages,
-                    liveId = live?.messageId,
-                    liveReasoning = live?.reasoning,
-                ),
-                isStreaming = isStreaming,
-                showReasoning = settings.showReasoning,
-                sizeOf = sizeOf,
-                onOpenArtifact = onOpenArtifact,
-                onExportArtifact = onExportArtifact,
-            )
-        } else {
-            // 非编程场景：多步回合也只把最后那段正文当回答，
-            // 中间步骤的"我先看看……"不展示 —— 那是过程，不是结果。
-            val plain = messages.lastOrNull {
-                it.content.isNotBlank() && it.status != MessageStatus.PENDING
-            }?.content.orEmpty()
-            if (plain.isNotBlank()) MarkdownText(text = plain)
-        }
-
-        // 面板与选项都从正文里剥出去，各自由专门控件渲染
+        // 面板与选项都从最终正文里剥出去，各自由专门控件渲染
         val answerPanels = remember(answer, isStreaming) {
             if (isStreaming) Panels.Result(answer, emptyList()) else Panels.extract(answer)
         }
@@ -1508,23 +1501,51 @@ private fun AgentTurnItem(
         val answerParsed = remember(answerNoPanel) { Choices.parse(answerNoPanel) }
         val answerBody = if (answerParsed.hasChoices) answerParsed.body else answerNoPanel
 
-        if (answerBody.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            val htmlDoc = remember(answerBody) { com.dshwatch.ui.html.HtmlBlocks.findRenderable(answerBody) }
-            if (htmlDoc != null) {
-                com.dshwatch.ui.html.InlineHtml(
-                    html = htmlDoc.html,
-                    onOpenFull = onOpenHtml,
-                    onDrag = onScrollBy,
-                )
-                val rest = com.dshwatch.ui.html.HtmlBlocks.strip(answerBody, htmlDoc)
-                if (rest.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    MarkdownText(text = rest)
+        if (showWork) {
+            segments.forEachIndexed { idx, seg ->
+                if (idx > 0) Spacer(Modifier.height(6.dp))
+                when (seg) {
+                    is TurnSegment.Work -> AgentWorkBlock(
+                        blockKey = seg.key,
+                        steps = seg.steps,
+                        isStreaming = isStreaming && idx == segments.lastIndex,
+                        showReasoning = settings.showReasoning,
+                        sizeOf = sizeOf,
+                        onOpenArtifact = onOpenArtifact,
+                        onExportArtifact = onExportArtifact,
+                    )
+                    is TurnSegment.Text -> {
+                        val textToRender = if (seg.key == lastTextSegment?.key) answerBody else seg.text
+                        if (textToRender.isNotBlank()) {
+                            if (seg.key == lastTextSegment?.key) {
+                                val htmlDoc = remember(textToRender) {
+                                    com.dshwatch.ui.html.HtmlBlocks.findRenderable(textToRender)
+                                }
+                                if (htmlDoc != null) {
+                                    com.dshwatch.ui.html.InlineHtml(
+                                        html = htmlDoc.html,
+                                        onOpenFull = onOpenHtml,
+                                        onDrag = onScrollBy,
+                                    )
+                                    val rest = com.dshwatch.ui.html.HtmlBlocks.strip(textToRender, htmlDoc)
+                                    if (rest.isNotBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        MarkdownText(text = rest)
+                                    }
+                                } else {
+                                    MarkdownText(text = textToRender)
+                                }
+                            } else {
+                                MarkdownText(text = textToRender)
+                            }
+                        }
+                    }
                 }
-            } else {
-                MarkdownText(text = answerBody)
             }
+        } else {
+            // 非编程场景：多步回合也只把最后那段正文当回答，
+            // 中间步骤的"我先看看……"不展示 —— 那是过程，不是结果。
+            if (answerBody.isNotBlank()) MarkdownText(text = answerBody)
         }
 
         if (answerPanels.panels.isNotEmpty()) {
@@ -1543,22 +1564,22 @@ private fun AgentTurnItem(
             )
         }
 
-        if (hasError && last.error.isNotBlank()) {
+        if (hasError) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = last.error,
+                text = last.error.ifBlank { s.sendFailed },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
             )
         }
 
-        if (!isStreaming && answer.isNotBlank()) {
+        if (!isStreaming && copyAnswer.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MsgAction(text = s.copy) { onCopy(answer) }
+                MsgAction(text = s.copy) { onCopy(copyAnswer) }
                 MsgAction(text = s.regenerate) { onRegenerate() }
                 MsgAction(text = "续写") { onContinue() }
                 MsgAction(text = s.delete) { onDelete() }
@@ -1656,6 +1677,63 @@ internal sealed interface WorkStep {
  * `liveReasoning` 给流式中的最后一条用：那时正文还在增量，
  * `ChatMessage.reasoning` 还没落盘，直接读模型消息会少一段。
  */
+internal sealed interface TurnSegment {
+    val key: String
+
+    data class Work(override val key: String, val steps: List<WorkStep>) : TurnSegment
+
+    data class Text(
+        override val key: String,
+        val messageId: String,
+        val text: String,
+        val isFinal: Boolean,
+    ) : TurnSegment
+}
+
+/**
+ * 按消息的真实生成顺序（思考 → 正文 → 工具调用）拆成有序片段。
+ * 相邻的思考与工具调用合并成同一个 [TurnSegment.Work]；
+ * 遇到非空正文时先收口前面的工作块，再输出独立的 [TurnSegment.Text]。
+ */
+internal fun turnSegmentsOf(
+    messages: List<ChatMessage>,
+    liveId: String? = null,
+    liveText: String? = null,
+    liveReasoning: String? = null,
+    showReasoning: Boolean = true,
+): List<TurnSegment> = buildList {
+    val pendingWork = ArrayList<WorkStep>()
+    fun flushWork() {
+        if (pendingWork.isNotEmpty()) {
+            add(TurnSegment.Work(key = "${pendingWork.first().key}-work", steps = pendingWork.toList()))
+            pendingWork.clear()
+        }
+    }
+    messages.forEachIndexed { index, message ->
+        val isLiveMsg = liveId != null && message.id == liveId
+        val reasoning = if (isLiveMsg) liveReasoning ?: message.reasoning else message.reasoning
+        if (showReasoning && reasoning.isNotBlank()) {
+            pendingWork.add(WorkStep.Thinking(key = "${message.id}-think-$index", text = reasoning))
+        }
+        val text = if (isLiveMsg) liveText ?: message.content else message.content
+        if (text.isNotBlank()) {
+            flushWork()
+            add(
+                TurnSegment.Text(
+                    key = "${message.id}-text-$index",
+                    messageId = message.id,
+                    text = text,
+                    isFinal = index == messages.lastIndex && message.toolCalls.isEmpty(),
+                ),
+            )
+        }
+        message.toolCalls.forEachIndexed { callIndex, call ->
+            pendingWork.add(WorkStep.Tool(key = "${message.id}-tool-$callIndex", call = call))
+        }
+    }
+    flushWork()
+}
+
 internal fun workStepsOf(
     messages: List<ChatMessage>,
     liveId: String? = null,
