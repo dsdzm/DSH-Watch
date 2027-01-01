@@ -753,7 +753,7 @@ fun ChatScreen(
     pendingDelete?.let { target ->
         ConfirmDialog(
             title = s.deleteMessage,
-            text = Fmt.preview(target.content, 60),
+            text = "${s.deleteTurnWarning}\n${Fmt.preview(target.content, 60)}".trimEnd(),
             onConfirm = {
                 scope.launch { container.engine.deleteMessage(target.id) }
                 pendingDelete = null
@@ -1384,18 +1384,18 @@ private fun MessageItem(
 
         // 操作行常显：复制 / 重试 / 删除不该藏在「先点一下消息」后面。
         // 纯媒体消息（出图 / 出视频）没有正文，但「重新生成」恰恰是它最常用的操作。
-        if (!isStreaming && (body.isNotBlank() || message.hasMedia)) {
+        if (!isStreaming) {
             Spacer(Modifier.height(8.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (body.isNotBlank()) MsgAction(text = s.copy) { onCopy(body) }
-                if (!isUser) {
+                if (!isUser && (body.isNotBlank() || message.hasMedia)) {
                     MsgAction(text = s.regenerate) { onRegenerate() }
                     MsgAction(text = "续写") { onContinue() }
-                    MsgAction(text = s.delete) { onDelete() }
                 }
+                MsgAction(text = s.delete) { onDelete() }
             }
         }
 
@@ -1573,15 +1573,17 @@ private fun AgentTurnItem(
             )
         }
 
-        if (!isStreaming && copyAnswer.isNotBlank()) {
+        if (!isStreaming) {
             Spacer(Modifier.height(8.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MsgAction(text = s.copy) { onCopy(copyAnswer) }
-                MsgAction(text = s.regenerate) { onRegenerate() }
-                MsgAction(text = "续写") { onContinue() }
+                if (copyAnswer.isNotBlank()) {
+                    MsgAction(text = s.copy) { onCopy(copyAnswer) }
+                    MsgAction(text = s.regenerate) { onRegenerate() }
+                    MsgAction(text = "续写") { onContinue() }
+                }
                 MsgAction(text = s.delete) { onDelete() }
             }
         }
@@ -1589,7 +1591,7 @@ private fun AgentTurnItem(
 }
 
 /**
- * 把消息按「回合」分组：连续的助手消息（Agent 的多步）归为一组，
+ * 把消息按「回合」分组：同一轮连续的助手消息（Agent 的多步）归为一组，
  * 其余（用户消息、单条助手消息）各自成组。这样 LazyColumn 里每个条目
  * 就是前端意义上的「一条消息」，多步 Agent 只会出现一条工作流程卡片。
  */
@@ -1603,10 +1605,10 @@ internal fun groupMessages(msgs: List<ChatMessage>): List<MessageGroup> {
             continue
         }
         val run = ArrayList<ChatMessage>()
-        while (i < msgs.size && msgs[i].role == Role.ASSISTANT) {
+        do {
             run.add(msgs[i])
             i++
-        }
+        } while (i < msgs.size && msgs[i].continuesTurnAfter(msgs[i - 1]))
         out.add(MessageGroup("t_${run.first().id}", run))
     }
     return out

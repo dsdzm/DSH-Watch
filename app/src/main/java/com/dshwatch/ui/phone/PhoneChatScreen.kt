@@ -582,7 +582,7 @@ fun PhoneChatScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(s.deleteMessage) },
-            text = { Text(com.dshwatch.util.Fmt.preview(target.content, 120)) },
+            text = { Text("${s.deleteTurnWarning}\n${com.dshwatch.util.Fmt.preview(target.content, 120)}".trimEnd()) },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch { engine.deleteMessage(target.id) }
@@ -1056,14 +1056,16 @@ private fun PhoneTurn(
             )
         }
 
-        if (!isStreaming && bodyText.isNotBlank()) {
+        if (!isStreaming) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { onCopy(body) }) { Text(s.copy, style = MaterialTheme.typography.labelSmall) }
-                TextButton(onClick = onRegenerate) { Text(s.regenerate, style = MaterialTheme.typography.labelSmall) }
-                TextButton(onClick = onContinue) { Text("继续写", style = MaterialTheme.typography.labelSmall) }
+                if (bodyText.isNotBlank()) {
+                    TextButton(onClick = { onCopy(body) }) { Text(s.copy, style = MaterialTheme.typography.labelSmall) }
+                    TextButton(onClick = onRegenerate) { Text(s.regenerate, style = MaterialTheme.typography.labelSmall) }
+                    TextButton(onClick = onContinue) { Text("继续写", style = MaterialTheme.typography.labelSmall) }
+                }
                 TextButton(onClick = onDelete) { Text(s.delete, style = MaterialTheme.typography.labelSmall) }
             }
         }

@@ -649,16 +649,19 @@ class ChatEngine(
         _live.value = LiveDelta()
         _banner.value = null
         _conversation.value = sc.meta
-        val limit = perfProvider().historyLoadLimit
-        if (sc.messages.size > limit) {
-            droppedPrefix = sc.messages.dropLast(limit)
-            _messages.value = sc.messages.takeLast(limit)
-        } else {
-            droppedPrefix = emptyList()
-            _messages.value = sc.messages
-        }
+        setHistory(sc.messages, perfProvider().historyLoadLimit)
         // 记忆压缩点从会话里恢复：冷启动后不能把压过的历史再发一遍
         contextStart = sc.meta.tavernTurn.coerceIn(0, sc.messages.size)
+    }
+
+    private fun setHistory(history: List<ChatMessage>, limit: Int) {
+        if (history.size > limit) {
+            droppedPrefix = history.dropLast(limit)
+            _messages.value = history.takeLast(limit)
+        } else {
+            droppedPrefix = emptyList()
+            _messages.value = history
+        }
     }
 
     /** 记忆压缩点（相对完整消息的下标），给界面显示"从第几条之后开始记" */
@@ -798,10 +801,22 @@ class ChatEngine(
     suspend fun deleteMessage(messageId: String) {
         if (job?.isActive == true) return
         val conv = _conversation.value ?: return
-        val list = _messages.value.filterNot { it.id == messageId }
-        if (list.size == _messages.value.size) return
-        _messages.value = list
-        persist(conv, list)
+        // 一轮的提问和前几次工具调用可能位于渲染窗口之外。
+        val history = snapshotMessages()
+        val index = history.indexOfFirst { it.id == messageId }
+        if (index < 0) return
+        var start = index
+        var end = index + 1
+        while (start > 0 && history[start].continuesTurnAfter(history[start - 1])) start--
+        while (end < history.size && history[end].continuesTurnAfter(history[end - 1])) end++
+
+        val remaining = history.toMutableList().apply { subList(start, end).clear() }
+        // 只扣除压缩点之前被删的记录，保留未压缩的后续对话。
+        contextStart -= (contextStart - start).coerceIn(0, end - start)
+        val updated = conv.copy(messageCount = remaining.size, tavernTurn = contextStart)
+        _conversation.value = updated
+        setHistory(remaining, maxOf(_messages.value.size, perfProvider().historyLoadLimit))
+        persist(updated)
     }
 
     suspend fun refreshConversation() {

@@ -592,6 +592,20 @@ object AppChangelog {
      */
     val betaEntries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.24.2-beta.58",
+            date = "2027-01-01",
+            highlights = listOf(
+                "支持从提问或回复删除整轮对话，同步移除本轮思考、工具调用与结果",
+            ),
+        ),
+        ChangelogEntry(
+            version = "1.24.2-beta.57",
+            date = "2026-12-28",
+            highlights = listOf(
+                "新增工具连续失败三次后停止执行的开关",
+            ),
+        ),
+        ChangelogEntry(
             version = "1.24.2-beta.56",
             date = "2026-12-26",
             highlights = listOf(

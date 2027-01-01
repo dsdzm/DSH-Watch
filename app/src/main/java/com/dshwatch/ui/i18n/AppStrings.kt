@@ -75,6 +75,7 @@ interface AppStrings {
     val regenerate: String
     val copyMessage: String
     val deleteMessage: String
+    val deleteTurnWarning: String
     val messageMenu: String
     val contextUsage: String
     val tokensLabel: String
@@ -698,7 +699,8 @@ object Zh : AppStrings {
     override val workflowCollapse = "收起"
     override val regenerate = "重新生成"
     override val copyMessage = "复制内容"
-    override val deleteMessage = "删除这条"
+    override val deleteMessage = "删除这一轮？"
+    override val deleteTurnWarning = "本轮提问、回复、思考和工具记录将一起删除，无法恢复。"
     override val messageMenu = "消息操作"
     override val contextUsage = "上下文"
     override val tokensLabel = "tokens"
@@ -1375,7 +1377,8 @@ object En : AppStrings {
     override val workflowCollapse = "Collapse"
     override val regenerate = "Regenerate"
     override val copyMessage = "Copy text"
-    override val deleteMessage = "Delete message"
+    override val deleteMessage = "Delete this turn?"
+    override val deleteTurnWarning = "This permanently deletes the prompt, reply, reasoning and tool history for this turn."
     override val messageMenu = "Message actions"
     override val contextUsage = "Context"
     override val tokensLabel = "tokens"

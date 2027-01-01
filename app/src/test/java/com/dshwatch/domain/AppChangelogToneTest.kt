@@ -92,7 +92,7 @@ class AppChangelogToneTest {
             assertThat(m).isNotNull()
             m!!.groupValues[1].toInt()
         }
-        assertThat(betaNums).isEqualTo((56 downTo 4).toList())
+        assertThat(betaNums).isEqualTo((58 downTo 4).toList())
         assertThat(AppChangelog.betaEntries.all { it.highlights.isNotEmpty() }).isTrue()
     }
 }

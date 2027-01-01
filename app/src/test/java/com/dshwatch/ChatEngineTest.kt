@@ -487,7 +487,7 @@ class ChatEngineTest {
     }
 
     @Test
-    fun `deleting a message rewrites the stored conversation`() = runTest {
+    fun `deleting a prompt removes its reply and hides the empty conversation`() = runTest {
         val backend = ScriptedBackend(listOf(listOf(ChatEvent.Text("答复"), ChatEvent.Completed)))
         val (engine, store) = buildEngine(this, settingsWithProvider(), backend)
 
@@ -498,9 +498,79 @@ class ChatEngineTest {
         engine.deleteMessage(userMessage.id)
         advanceUntilIdle()
 
-        assertThat(engine.messages.value).hasSize(1)
+        assertThat(engine.messages.value).isEmpty()
         val id = engine.conversation.value!!.id
-        assertThat(store.load(id)!!.messages).hasSize(1)
+        assertThat(store.load(id)!!.messages).isEmpty()
+        assertThat(store.index()).isEmpty()
+    }
+
+    @Test
+    fun `deleting the final answer or any step removes only the corresponding tool turn`() = runTest {
+        val backend = ScriptedBackend(listOf(
+            listOf(ChatEvent.Text("第一轮"), ChatEvent.Completed),
+            listOf(ChatEvent.Reasoning("检查文件")) + toolCallScript(),
+            listOf(ChatEvent.Reasoning("检查设备")) + toolCallScript(id = "call_2"),
+            listOf(ChatEvent.Text("检查完成"), ChatEvent.Completed),
+            listOf(ChatEvent.Text("第三轮"), ChatEvent.Completed),
+        ))
+        val (engine, store) = buildEngine(this, settingsWithProvider().copy(agentMode = AgentMode.AUTO_ALL),
+            backend, tools = listOf(EchoTool()))
+        for (prompt in listOf("前", "检查", "后")) {
+            engine.send(prompt)
+            advanceUntilIdle()
+        }
+        val id = engine.conversation.value!!.id
+        val original = store.load(id)!!
+        val turn = original.messages.drop(2).dropLast(2)
+        assertThat(turn).hasSize(4)
+        assertThat(turn.count { it.hasReasoning && it.hasToolCalls }).isEqualTo(2)
+        val expected = original.messages.take(2) + original.messages.takeLast(2)
+        for (target in turn) {
+            store.save(original)
+            engine.open(id)
+            engine.deleteMessage(target.id)
+            assertThat(engine.messages.value).isEqualTo(expected)
+            engine.open(id)
+            assertThat(engine.snapshotMessages()).isEqualTo(expected)
+            assertThat(engine.conversation.value!!.messageCount).isEqualTo(expected.size)
+        }
+    }
+
+    @Test
+    fun `deleting a legacy reply crosses the display window and shifts the memory cut`() = runTest {
+        val (engine, store) = buildEngine(this, settingsWithProvider(), ScriptedBackend(emptyList()))
+        val limit = PerfProfiles.of(PerfMode.AUTO, DeviceTier.MID).historyLoadLimit
+        val opening = ChatMessage("opening", Role.ASSISTANT)
+        val turn = listOf(ChatMessage("u", Role.USER), ChatMessage("step", Role.ASSISTANT, reasoning = "思考"),
+            ChatMessage("answer", Role.ASSISTANT, status = MessageStatus.ERROR))
+        val later = List(limit - 1) { ChatMessage("next$it", if (it % 2 == 0) Role.USER else Role.ASSISTANT) }
+        val conv = Conversation("window", tavernTurn = 4)
+        store.save(StoredConversation(conv, listOf(opening) + turn + later))
+        engine.open(conv.id)
+        assertThat(engine.messages.value.first().id).isEqualTo("answer")
+        engine.deleteMessage("answer")
+        assertThat(engine.messages.value).isEqualTo(listOf(opening) + later)
+        engine.open(conv.id)
+        assertThat(engine.snapshotMessages()).isEqualTo(listOf(opening) + later)
+        assertThat(engine.contextStart()).isEqualTo(1)
+    }
+
+    @Test
+    fun `proactive and orphan replies are separate from adjacent questions`() = runTest {
+        val (engine, store) = buildEngine(this, settingsWithProvider(), ScriptedBackend(emptyList()))
+        val pair = listOf(ChatMessage("q", Role.USER), ChatMessage("a", Role.ASSISTANT, parentId = "q"))
+        val proactive = listOf(ChatMessage("p", Role.ASSISTANT, parentId = "a", stepIndex = 1),
+            ChatMessage("p2", Role.ASSISTANT, parentId = "p", stepIndex = 2))
+        val tail = listOf(ChatMessage("unanswered", Role.USER), ChatMessage("orphan", Role.ASSISTANT, parentId = "gone"))
+        val history = pair + proactive + tail
+        store.save(StoredConversation(Conversation("edges"), history))
+        engine.open("edges")
+        engine.deleteMessage("missing")
+        assertThat(engine.messages.value).isEqualTo(history)
+        engine.deleteMessage("p2")
+        assertThat(engine.messages.value).isEqualTo(pair + tail)
+        engine.deleteMessage("orphan")
+        assertThat(engine.messages.value).isEqualTo(pair + tail.first())
     }
 
     // ================= Agent 循环 =================

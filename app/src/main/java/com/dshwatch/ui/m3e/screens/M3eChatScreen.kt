@@ -436,7 +436,7 @@ fun M3eChatScreen(
             subtitle = Fmt.preview(target.body, 40),
             onDismiss = { actionTarget = null },
             actions = buildList {
-                add(
+                if (target.body.isNotBlank()) add(
                     M3eSheetAction(
                         title = s.copy,
                         icon = Icons.Outlined.ContentCopy,
@@ -446,7 +446,7 @@ fun M3eChatScreen(
                         },
                     ),
                 )
-                if (target.isUser) {
+                if (target.isUser && target.body.isNotBlank()) {
                     add(
                         M3eSheetAction(
                             title = "编辑并重答",
@@ -457,7 +457,7 @@ fun M3eChatScreen(
                             },
                         ),
                     )
-                } else {
+                } else if (!target.isUser && target.body.isNotBlank()) {
                     add(
                         M3eSheetAction(
                             title = s.regenerate,
@@ -510,7 +510,7 @@ fun M3eChatScreen(
     pendingDelete?.let { target ->
         M3eConfirmDialog(
             title = s.deleteMessage,
-            text = Fmt.preview(target.content, 60),
+            text = "${s.deleteTurnWarning}\n${Fmt.preview(target.content, 60)}".trimEnd(),
             onConfirm = {
                 scope.launch { container.engine.deleteMessage(target.id) }
                 pendingDelete = null
@@ -629,7 +629,7 @@ private fun M3eTurn(
         mutableStateOf<com.dshwatch.domain.model.MediaRef?>(null)
     }
 
-    val canAct = !isStreaming && body.isNotBlank()
+    val canAct = !isStreaming
 
     M3eMessageCard(
         isUser = isUser,

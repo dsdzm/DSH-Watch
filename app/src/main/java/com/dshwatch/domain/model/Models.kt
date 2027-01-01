@@ -200,6 +200,18 @@ data class ChatMessage(
     val hasToolCalls: Boolean get() = toolCalls.isNotEmpty()
     val hasMedia: Boolean get() = media.isNotEmpty()
 
+    /** 显示和删除共用的回合边界。老记录没有 parentId，按相邻的问答配对。 */
+    internal fun continuesTurnAfter(previous: ChatMessage): Boolean {
+        if (role != Role.ASSISTANT) return false
+        return when (previous.role) {
+            Role.USER -> parentId.isEmpty() || parentId == previous.id
+            Role.ASSISTANT -> parentId == previous.parentId ||
+                // 主动发言逐步挂在上一条消息下，第一步不能连带删除上一轮。
+                (stepIndex > 1 && parentId == previous.id)
+            Role.SYSTEM -> false
+        }
+    }
+
     /** 有多个版本时才值得显示切换器 */
     val hasVersions: Boolean get() = versions.size > 1
 
