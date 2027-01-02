@@ -287,6 +287,7 @@ fun ProviderEditScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                     )
+                    AgnesPrivacyNotice(draft.id)
                 } else {
                     TextRow(
                         label = s.providerName,
@@ -456,13 +457,14 @@ fun ProviderEditScreen(
                             onValueChange = { apiKey = it },
                         )
                         Spacer(Modifier.height(6.dp))
+                    } else {
+                        Text(
+                            text = BuiltinProviders.of(draft.id)?.note.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
                     }
-                    Text(
-                        text = BuiltinProviders.of(draft.id)?.note.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(6.dp))
                     if (busy == "test") {
                         GhostButton(
                             text = s.testing,
@@ -799,7 +801,7 @@ fun ProviderEditScreen(
                         }
                         if (toSave.type == ProviderType.DSH_SERVER) {
                             container.keyStore.putSshPassword(toSave.id, sshPassword.ifBlank { null })
-                        } else if (!toSave.isBuiltin) {
+                        } else if (!toSave.isBuiltin || !BuiltinProviders.isConfigured(toSave.id)) {
                             container.keyStore.putApiKey(toSave.id, apiKey.trim().ifBlank { null })
                         }
                         nav.pop()
@@ -816,6 +818,7 @@ fun ProviderEditScreen(
                 Spacer(Modifier.height(2.dp))
             }
 
+            if (draft.id == BuiltinProviders.AGNES_ID) AgnesApiGuide()
             Spacer(Modifier.height(8.dp))
         }
     }

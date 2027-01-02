@@ -216,6 +216,7 @@ private fun ProviderCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                com.dshwatch.ui.screens.provider.AgnesPrivacyNotice(provider.id)
             }
             if (!isActive) {
                 TextButton(onClick = onActivate) { Text("使用") }

@@ -592,6 +592,13 @@ object AppChangelog {
      */
     val betaEntries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "1.24.2-beta.59",
+            date = "2027-01-02",
+            highlights = listOf(
+                "新增 Agnes 内置通道隐私提示、开放平台注册与 API Key 获取教程",
+            ),
+        ),
+        ChangelogEntry(
             version = "1.24.2-beta.58",
             date = "2027-01-01",
             highlights = listOf(

@@ -184,6 +184,7 @@ private fun ProviderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            AgnesPrivacyNotice(provider.id)
             if (!isActive) {
                 Spacer(Modifier.height(4.dp))
                 // 直接在这里切换「聊天走哪个」，不用进编辑页。
